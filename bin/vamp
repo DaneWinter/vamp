@@ -1163,14 +1163,14 @@ start_session() {
     # Pane 2: File viewer
     tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_DIR' && $FILE_VIEWER" Enter
 
-    # Split pane 3 (monitor area) into htop + claude usage
-    tmux split-window -t "$SESSION_NAME:0.3" -v -p 50 -c "$PROJECT_DIR"
+    # Split pane 3 (monitor area) into htop + claude usage (side by side)
+    tmux split-window -t "$SESSION_NAME:0.3" -h -p 50 -c "$PROJECT_DIR"
 
     # Pane 3: System monitor (htop)
     tmux send-keys -t "$SESSION_NAME:0.3" "$MONITOR_CMD" Enter
 
-    # Pane 4: Claude usage checker
-    tmux send-keys -t "$SESSION_NAME:0.4" "cd '$PROJECT_DIR' && clear && echo '📊 Claude Usage (run /usage to check limits)' && $CLAUDE_CMD" Enter
+    # Pane 4: Claude usage monitor script
+    tmux send-keys -t "$SESSION_NAME:0.4" "$MONITOR_SCRIPT" Enter
 
     # Focus Claude pane
     tmux select-pane -t "$SESSION_NAME:0.0"
