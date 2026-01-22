@@ -111,6 +111,10 @@ echo -e "  ${GREEN}✓${NC} $BIN_DIR/vamp"
 cp "$SCRIPT_DIR/lib/vamp-utils.sh" "$LIB_DIR/vamp-utils.sh"
 echo -e "  ${GREEN}✓${NC} $LIB_DIR/vamp-utils.sh"
 
+# Copy SSH helpers
+cp "$SCRIPT_DIR/lib/vamp-ssh.sh" "$LIB_DIR/vamp-ssh.sh"
+echo -e "  ${GREEN}✓${NC} $LIB_DIR/vamp-ssh.sh"
+
 # Create default config
 if [ ! -f "$CONFIG_DIR/config" ]; then
     cat > "$CONFIG_DIR/config" << 'EOF'
@@ -119,7 +123,7 @@ if [ ! -f "$CONFIG_DIR/config" ]; then
 # File viewer: yazi, lf, ranger, nnn
 export VAMP_FILE_VIEWER="yazi"
 
-# System monitor: htop, btop, glances  
+# System monitor: htop, btop, glances
 export VAMP_MONITOR="htop"
 
 # Claude command
@@ -127,9 +131,47 @@ export VAMP_CLAUDE_CMD="claude"
 
 # Projects directory (for vp command)
 export VAMP_PROJECTS_DIR="$HOME/Projects"
+
+# SSH connection mode: ssh, mosh, autossh
+export VAMP_SSH_MODE="ssh"
+
+# SSH connection timeout (seconds)
+export VAMP_SSH_TIMEOUT="10"
 EOF
     echo -e "  ${GREEN}✓${NC} $CONFIG_DIR/config"
 fi
+
+# Create sample remotes config if doesn't exist
+if [ ! -f "$CONFIG_DIR/remotes.conf" ]; then
+    cat > "$CONFIG_DIR/remotes.conf" << 'EOF'
+# vamp remote hosts configuration
+# Add your remote machines here for use with 'vamp ssh <name>'
+#
+# Format:
+# [remote-name]
+# host = user@hostname
+# port = 22
+# key = ~/.ssh/id_rsa  (optional)
+# project_dir = ~/projects
+#
+# Example:
+# [ml-server]
+# host = ubuntu@192.168.1.100
+# port = 22
+# key = ~/.ssh/ml_key
+# project_dir = ~/workspace
+#
+# Usage:
+#   vamp ssh ml-server              # Connect using default project_dir
+#   vamp ssh ml-server:~/myproject  # Connect with custom path
+EOF
+    # SECURITY: Set restrictive permissions on config file (contains host info)
+    chmod 600 "$CONFIG_DIR/remotes.conf"
+    echo -e "  ${GREEN}✓${NC} $CONFIG_DIR/remotes.conf (sample, mode 600)"
+fi
+
+# SECURITY: Ensure config directory has proper permissions
+chmod 700 "$CONFIG_DIR"
 
 # ============================================
 # Shell setup

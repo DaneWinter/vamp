@@ -1,0 +1,53 @@
+# Dockerfile for testing vamp remote SSH functionality
+# This creates a minimal Ubuntu container with SSH and basic tools
+
+FROM ubuntu:22.04
+
+# Install SSH server and basic dependencies
+RUN apt-get update && apt-get install -y \
+    openssh-server \
+    tmux \
+    htop \
+    git \
+    jq \
+    fzf \
+    curl \
+    sudo \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create SSH directory and configure
+RUN mkdir /var/run/sshd
+RUN sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config
+RUN sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config
+
+# Create test user
+RUN useradd -m -s /bin/bash testuser && \
+    echo "testuser:testpass" | chpasswd && \
+    usermod -aG sudo testuser
+
+# Create project directory
+RUN mkdir -p /home/testuser/projects/test-app && \
+    chown -R testuser:testuser /home/testuser
+
+# Copy vamp installation (will be mounted or copied at runtime)
+# The actual vamp files will be copied via the test script
+
+# Switch to test user for PATH setup
+USER testuser
+WORKDIR /home/testuser
+
+# Create vamp directories
+RUN mkdir -p ~/.local/bin ~/.local/share/vamp ~/.config/vamp
+
+# Add local bin to PATH
+RUN echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && \
+    echo '[ -f ~/.local/share/vamp/vamp-utils.sh ] && source ~/.local/share/vamp/vamp-utils.sh' >> ~/.bashrc
+
+# Switch back to root for SSH
+USER root
+
+# Expose SSH port
+EXPOSE 22
+
+# Start SSH server
+CMD ["/usr/sbin/sshd", "-D"]

@@ -21,6 +21,12 @@ alias va='vamp attach'
 alias vk='vamp kill'
 alias vi='vamp init'
 
+# Remote SSH shortcuts
+alias vr='vamp ssh'              # Start remote session
+alias vrl='vamp list --remote'   # List remote sessions
+alias vrm='vamp remotes'         # Manage remotes
+alias vrt='vamp remotes test'    # Test remotes
+
 # Project picker with fzf
 vp() {
     if [ -z "$1" ]; then
@@ -222,6 +228,12 @@ Launcher:
   vk <name>      Kill session
   vl             List sessions
   vi             Init project
+
+Remote SSH:
+  vr <target>    Start remote session
+  vrl            List remote sessions
+  vrm            Manage remotes
+  vrt            Test remote connectivity
 
 Beads:
   bds            Ready tasks

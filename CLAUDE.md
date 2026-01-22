@@ -27,6 +27,13 @@ vamp killall            # Kill all sessions
 # Project initialization
 vamp init               # Creates .git, beads, CLAUDE.md template
 
+# Remote SSH (work on remote machines)
+vamp ssh <target>       # Start remote session
+vamp remotes            # List configured remotes
+vamp remotes add        # Add a new remote
+vamp remote-install     # Install vamp on remote
+vamp list --remote      # List remote sessions
+
 # Swarm mode (parallel Claude instances)
 vamp swarm              # Start with 4 workers (default)
 vamp swarm -w 2         # Start with N workers (1-8)
@@ -61,9 +68,16 @@ No build or test commands - this is a bash-only project.
 
 **lib/vamp-utils.sh** - Shell aliases and functions sourced in user's shell:
 - Launcher shortcuts: `v`, `vp`, `va`, `vk`, `vl`, `vi`
+- Remote shortcuts: `vr`, `vrl`, `vrm`, `vrt`
 - Beads shortcuts: `bds`, `bdl`, `bdn`, `bdp`, `bdcp`, `bdd`
 - Claude shortcuts: `ccr`, `ccc`, `ccs`, `cco`
 - Workflow helpers: `standup`, `eod`
+
+**lib/vamp-ssh.sh** - SSH helper functions for remote sessions:
+- Remote host configuration parsing
+- SSH connection management
+- Remote command execution
+- Tmux session management over SSH
 
 **install.sh** - Installer that:
 - Installs dependencies via brew/apt/dnf/pacman
@@ -78,6 +92,10 @@ User config lives at `~/.config/vamp/config`:
 - `VAMP_MONITOR` - htop, btop, glances
 - `VAMP_CLAUDE_CMD` - claude command
 - `VAMP_PROJECTS_DIR` - for project picker
+- `VAMP_SSH_MODE` - ssh, mosh, autossh
+- `VAMP_SSH_TIMEOUT` - connection timeout in seconds
+
+Remote hosts are configured in `~/.config/vamp/remotes.conf` (see Remote SSH section).
 
 ## Beads Integration
 
@@ -247,6 +265,115 @@ Workers modifying the same files will create merge conflicts. Best practices:
 - Assign workers to different areas of the codebase
 - Use beads to coordinate work assignment
 - Commit frequently with small changes
+
+## Remote SSH
+
+Vamp supports running development environments on remote machines via SSH. This is useful for:
+- Model training on GPU servers
+- Data science work on compute clusters
+- Development on cloud instances
+
+### Quick Start
+
+```bash
+# Configure a remote host
+vamp remotes add ml-server
+
+# Start a remote session
+vamp ssh ml-server              # Uses default project path
+vamp ssh ml-server:~/myproject  # Specific project path
+vamp ssh user@host:/path        # Direct SSH (no config needed)
+
+# List remote sessions
+vamp list --remote
+
+# Attach to a remote session
+vamp attach myproject --host ml-server
+```
+
+### Remote Configuration
+
+Remote hosts are configured in `~/.config/vamp/remotes.conf`:
+
+```ini
+[ml-server]
+host = ubuntu@192.168.1.100
+port = 22
+key = ~/.ssh/ml_key
+project_dir = ~/workspace
+
+[gpu-box]
+host = dane@gpu.example.com
+project_dir = ~/projects
+```
+
+### Managing Remotes
+
+```bash
+vamp remotes              # List configured remotes
+vamp remotes add <name>   # Add a new remote interactively
+vamp remotes remove <n>   # Remove a remote
+vamp remotes test [name]  # Test connectivity
+```
+
+### Installing Vamp on Remote
+
+```bash
+# Install vamp and dependencies on remote machine
+vamp remote-install ml-server
+
+# Check what's missing without installing
+vamp remote-install ml-server --check
+```
+
+The remote-install command will:
+1. Detect the remote OS and package manager
+2. Install tmux, htop, fzf, jq if missing
+3. Copy vamp scripts to `~/.local/bin`
+4. Configure shell integration
+
+**Note:** Claude Code CLI must be installed manually on the remote machine.
+
+### How It Works
+
+When you run `vamp ssh`:
+1. SSH connection is established
+2. If the project has beads, it syncs with git
+3. Vamp starts on the remote machine
+4. Tmux session runs on remote
+5. When you detach, beads syncs again
+6. Remote session persists (reconnect with `vamp attach --host`)
+
+### Remote Swarm Mode
+
+Swarm mode works on remote machines:
+
+```bash
+vamp swarm --host ml-server -w 8   # 8 workers on remote GPU box
+vamp swarm --status --host ml-server
+vamp swarm --merge --host ml-server
+```
+
+### Connection Resilience
+
+By default, vamp uses standard SSH. The remote tmux session persists even if your connection drops - just reconnect with `vamp attach --host`.
+
+For better connection resilience, you can configure mosh or autossh:
+
+```bash
+# In ~/.config/vamp/config
+export VAMP_SSH_MODE="mosh"    # Use mosh for mobile connections
+export VAMP_SSH_MODE="autossh" # Auto-reconnect on drops
+```
+
+### Remote Shell Aliases
+
+| Alias | Command | Description |
+|-------|---------|-------------|
+| `vr <target>` | `vamp ssh` | Start remote session |
+| `vrl` | `vamp list --remote` | List remote sessions |
+| `vrm` | `vamp remotes` | Manage remotes |
+| `vrt` | `vamp remotes test` | Test connectivity |
 
 ## Tmux Session Settings
 

@@ -10,7 +10,7 @@
 
 set -e
 
-VAMP_VERSION="0.4.0"
+VAMP_VERSION="0.5.0"
 
 # Configuration - customize via ~/.config/vamp/config or env vars
 FILE_VIEWER="${VAMP_FILE_VIEWER:-yazi}"
@@ -29,6 +29,16 @@ NC='\033[0m'
 
 # Load config if exists
 [ -f "$HOME/.config/vamp/config" ] && source "$HOME/.config/vamp/config"
+
+# Load SSH helpers
+VAMP_LIB_DIR="${VAMP_LIB_DIR:-$HOME/.local/share/vamp}"
+[ -f "$VAMP_LIB_DIR/vamp-ssh.sh" ] && source "$VAMP_LIB_DIR/vamp-ssh.sh"
+
+# Remote host tracking (set via --host flag)
+VAMP_REMOTE_HOST=""
+VAMP_REMOTE_PORT=""
+VAMP_REMOTE_KEY=""
+VAMP_REMOTE_PROJECT=""
 
 # ============================================
 # Subcommands
@@ -58,6 +68,14 @@ ${YELLOW}USAGE:${NC}
     vamp setup             Install beads hooks for Claude Code + git
     vamp help              Show this help
 
+${YELLOW}REMOTE SSH:${NC}
+    vamp ssh <target>      Start session on remote machine
+    vamp remotes           List configured remote hosts
+    vamp remotes add       Add a new remote host
+    vamp remotes test      Test connectivity to remotes
+    vamp list --remote     List remote sessions
+    vamp attach --host <r> Attach to remote session
+
 ${YELLOW}SWARM MODE:${NC}
     vamp swarm             Start swarm (auto-scales to task count)
     vamp swarm -w N        Start with exactly N workers (1-8)
@@ -72,6 +90,13 @@ ${YELLOW}EXAMPLES:${NC}
     vamp attach app        Attach to 'vamp-app' session
     vamp swarm -w 2        Start swarm with 2 workers
     vamp list              Show all running sessions
+
+${YELLOW}REMOTE EXAMPLES:${NC}
+    vamp ssh ml-server               Use configured remote
+    vamp ssh ml-server:~/myproject   Remote with path
+    vamp ssh user@host:/path         Direct SSH format
+    vamp list --remote               List all remote sessions
+    vamp attach myapp --host ml-server
 
 ${YELLOW}KEYBINDINGS:${NC}
     Ctrl-b + arrows        Navigate panes
@@ -261,6 +286,725 @@ setup_beads() {
     echo -e "${GREEN}Beads integration complete!${NC}"
     echo -e "  Restart Claude Code for hooks to take effect."
     echo -e "  Run 'bd setup claude --check' to verify."
+}
+
+# ============================================
+# Remote SSH commands
+# ============================================
+
+# Start a vamp session on a remote machine
+# Usage: vamp ssh <target>
+#   target: remote-name, remote-name:/path, user@host, user@host:/path
+ssh_session() {
+    local target="$1"
+
+    if [ -z "$target" ]; then
+        echo -e "${RED}Usage: vamp ssh <target>${NC}"
+        echo ""
+        echo "Target formats:"
+        echo "  remote-name              Use configured remote's default path"
+        echo "  remote-name:/path        Use configured remote with specific path"
+        echo "  user@host                Direct SSH (uses home directory)"
+        echo "  user@host:/path          Direct SSH with path"
+        echo "  user@host:port:/path     Direct SSH with port and path"
+        echo ""
+        echo "Configured remotes:"
+        list_remotes 2>/dev/null || echo "  None configured. Run 'vamp remotes add' to add one."
+        return 1
+    fi
+
+    # Parse the target
+    local parsed=$(vamp_ssh_parse_target "$target")
+    if [ -z "$parsed" ]; then
+        echo -e "${RED}Invalid target format: $target${NC}"
+        return 1
+    fi
+
+    IFS='|' read -r type host port key project_dir <<< "$parsed"
+
+    echo -e "${CYAN}  ♪♫ vamp ssh ♫♪${NC} ${DIM}v${VAMP_VERSION}${NC}"
+    echo -e "${GREEN}  Remote:${NC} $host"
+    [ -n "$project_dir" ] && echo -e "${GREEN}  Path:${NC} $project_dir"
+
+    # Test connectivity
+    echo ""
+    echo -e "${DIM}Testing connection...${NC}"
+    if ! vamp_ssh_test_connection "$host" "$port" "$key"; then
+        echo -e "${RED}Cannot connect to $host${NC}"
+        echo "Check your SSH configuration and try: ssh $host"
+        return 1
+    fi
+    echo -e "  ${GREEN}✓${NC} Connected"
+
+    # Check for vamp on remote
+    echo -e "${DIM}Checking remote environment...${NC}"
+    local missing=$(vamp_ssh_check_prereqs "$host" "$port" "$key")
+    if [ -n "$missing" ]; then
+        echo -e "${YELLOW}Missing on remote:${NC} $missing"
+        if [[ "$missing" == *"vamp"* ]]; then
+            echo ""
+            echo "Install vamp on remote:"
+            echo "  vamp remote-install $target"
+            return 1
+        fi
+        if [[ "$missing" == *"claude"* ]]; then
+            echo ""
+            echo -e "${YELLOW}Note: Claude Code CLI not found on remote${NC}"
+            echo "Install it on the remote machine before proceeding."
+            read -p "Continue anyway? [y/N] " confirm
+            [[ ! "$confirm" =~ ^[Yy]$ ]] && return 1
+        fi
+    else
+        echo -e "  ${GREEN}✓${NC} All prerequisites found"
+    fi
+
+    # Expand path on remote if needed
+    if [ -n "$project_dir" ]; then
+        project_dir=$(vamp_ssh_expand_path "$host" "$project_dir" "$port" "$key")
+
+        # Check if path exists (use escaped path for shell safety)
+        local safe_dir_check=$(vamp_ssh_escape_path "$project_dir")
+        if ! vamp_ssh_exec "$host" "[ -d '${safe_dir_check}' ]" "$port" "$key"; then
+            echo -e "${RED}Directory not found on remote: $project_dir${NC}"
+            return 1
+        fi
+    else
+        # Try to get path mapping from current directory
+        local remote_name="${target%%:*}"
+        local mapped_path=$(vamp_ssh_get_remote_path "$remote_name" "$(pwd)" 2>/dev/null)
+
+        if [ -n "$mapped_path" ]; then
+            echo -e "${DIM}Using path mapping: $(pwd) → $mapped_path${NC}"
+            project_dir=$(vamp_ssh_expand_path "$host" "$mapped_path" "$port" "$key")
+        else
+            # Use home directory
+            project_dir=$(vamp_ssh_exec "$host" "echo \$HOME" "$port" "$key")
+        fi
+    fi
+
+    # SECURITY: Escape project_dir for safe use in shell commands
+    local safe_dir=$(vamp_ssh_escape_path "$project_dir")
+
+    # Sync beads before starting (if git repo with beads)
+    echo ""
+    local has_beads=$(vamp_ssh_exec "$host" "[ -d '${safe_dir}/.beads' ] || [ -f '${safe_dir}/.beads.jsonl' ] && echo yes" "$port" "$key")
+    local has_git=$(vamp_ssh_exec "$host" "[ -d '${safe_dir}/.git' ] && echo yes" "$port" "$key")
+
+    if [ "$has_beads" = "yes" ] && [ "$has_git" = "yes" ]; then
+        echo -e "${DIM}Syncing beads on remote...${NC}"
+        vamp_ssh_exec "$host" "cd '${safe_dir}' && git pull --rebase 2>/dev/null || true" "$port" "$key"
+        vamp_ssh_exec "$host" "cd '${safe_dir}' && bd sync 2>/dev/null || true" "$port" "$key"
+        echo -e "  ${GREEN}✓${NC} Beads synced"
+    fi
+
+    echo ""
+    echo -e "${CYAN}Starting vamp on remote...${NC}"
+    echo -e "${DIM}(Ctrl-b d to detach, session persists on remote)${NC}"
+    echo ""
+
+    # Start the remote session
+    vamp_ssh_start_session "$host" "$project_dir" "$port" "$key"
+
+    # Sync beads after session ends (when user detaches)
+    if [ "$has_beads" = "yes" ] && [ "$has_git" = "yes" ]; then
+        echo ""
+        echo -e "${DIM}Syncing beads after session...${NC}"
+        vamp_ssh_exec "$host" "cd '${safe_dir}' && bd sync 2>/dev/null || true" "$port" "$key"
+        echo -e "  ${GREEN}✓${NC} Beads synced"
+    fi
+}
+
+# List configured remote hosts
+list_remotes() {
+    local config_file="${VAMP_REMOTES_FILE:-$HOME/.config/vamp/remotes.conf}"
+
+    echo -e "${CYAN}Configured remotes:${NC}"
+
+    if [ ! -f "$config_file" ]; then
+        echo -e "  ${DIM}None configured${NC}"
+        echo ""
+        echo "Add a remote with: vamp remotes add <name>"
+        echo "Config file: $config_file"
+        return 1
+    fi
+
+    local remotes=$(vamp_ssh_list_remotes "$config_file")
+    if [ -z "$remotes" ]; then
+        echo -e "  ${DIM}None configured${NC}"
+        return 1
+    fi
+
+    echo ""
+    while IFS='|' read -r name host port key project_dir; do
+        # SECURITY: Validate values from config before use
+        local status="${DIM}[unknown]${NC}"
+
+        # Only test if host format is valid (prevents injection)
+        if [[ "$host" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9._-]+$ ]] && \
+           [[ "$port" =~ ^[0-9]+$ ]]; then
+            # Use subshell with timeout to avoid bash -c injection
+            if (
+                export VAMP_SSH_TIMEOUT=2
+                vamp_ssh_test_connection "$host" "$port" "$key"
+            ) 2>/dev/null; then
+                status="${GREEN}[online]${NC}"
+            else
+                status="${RED}[offline]${NC}"
+            fi
+        else
+            status="${YELLOW}[invalid config]${NC}"
+        fi
+
+        echo -e "  ${GREEN}$name${NC}"
+        echo -e "    Host: $host:$port"
+        [ -n "$key" ] && echo -e "    Key: $key"
+        echo -e "    Project: $project_dir"
+        echo -e "    Status: $status"
+        echo ""
+    done <<< "$remotes"
+}
+
+# Add a new remote host interactively
+add_remote() {
+    local name="$1"
+    local config_file="${VAMP_REMOTES_FILE:-$HOME/.config/vamp/remotes.conf}"
+
+    if [ -z "$name" ]; then
+        read -p "Remote name: " name
+        [ -z "$name" ] && { echo -e "${RED}Name required${NC}"; return 1; }
+    fi
+
+    # SECURITY: Validate name format (alphanumeric, dash, underscore only)
+    # This prevents sed/grep injection attacks
+    if [[ ! "$name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+        echo -e "${RED}Invalid name. Only alphanumeric, dash, and underscore allowed.${NC}"
+        return 1
+    fi
+
+    # Check if exists
+    if [ -f "$config_file" ] && grep -q "^\[$name\]" "$config_file"; then
+        echo -e "${YELLOW}Remote '$name' already exists${NC}"
+        read -p "Overwrite? [y/N] " confirm
+        [[ ! "$confirm" =~ ^[Yy]$ ]] && return 1
+        # Remove existing entry (name is validated above, safe for sed)
+        sed -i.bak "/^\[$name\]/,/^\[/{ /^\[/!d; /^\[$name\]/d; }" "$config_file"
+    fi
+
+    echo -e "${CYAN}Adding remote: $name${NC}"
+    echo ""
+
+    read -p "SSH host (user@hostname): " host
+    [ -z "$host" ] && { echo -e "${RED}Host required${NC}"; return 1; }
+
+    read -p "Port [22]: " port
+    port="${port:-22}"
+
+    read -p "SSH key path (optional): " key
+
+    read -p "Default project directory [~]: " project_dir
+    project_dir="${project_dir:-~}"
+
+    # Create config directory if needed
+    mkdir -p "$(dirname "$config_file")"
+
+    # SECURITY: Validate host format before saving
+    if [[ ! "$host" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9._-]+$ ]]; then
+        echo -e "${RED}Invalid host format. Use: user@hostname${NC}"
+        return 1
+    fi
+
+    # SECURITY: Validate port
+    if [[ ! "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+        echo -e "${RED}Invalid port number${NC}"
+        return 1
+    fi
+
+    # Append to config
+    {
+        echo ""
+        echo "[$name]"
+        echo "host = $host"
+        echo "port = $port"
+        [ -n "$key" ] && echo "key = $key"
+        echo "project_dir = $project_dir"
+    } >> "$config_file"
+
+    # SECURITY: Ensure config file has proper permissions
+    chmod 600 "$config_file"
+
+    echo ""
+    echo -e "${GREEN}✓${NC} Added remote: $name"
+
+    # Test connection
+    echo ""
+    echo -e "${DIM}Testing connection...${NC}"
+    if vamp_ssh_test_connection "$host" "$port" "$key"; then
+        echo -e "  ${GREEN}✓${NC} Connection successful"
+    else
+        echo -e "  ${YELLOW}○${NC} Could not connect (check SSH config)"
+    fi
+}
+
+# Remove a remote host
+remove_remote() {
+    local name="$1"
+    local config_file="${VAMP_REMOTES_FILE:-$HOME/.config/vamp/remotes.conf}"
+
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp remotes remove <name>${NC}"
+        return 1
+    fi
+
+    # SECURITY: Validate name format (alphanumeric, dash, underscore only)
+    # This prevents sed/grep injection attacks
+    if [[ ! "$name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+        echo -e "${RED}Invalid name. Only alphanumeric, dash, and underscore allowed.${NC}"
+        return 1
+    fi
+
+    if [ ! -f "$config_file" ]; then
+        echo -e "${RED}No remotes configured${NC}"
+        return 1
+    fi
+
+    if ! grep -q "^\[$name\]" "$config_file"; then
+        echo -e "${RED}Remote '$name' not found${NC}"
+        return 1
+    fi
+
+    # Remove the section (name is validated above, safe for sed)
+    sed -i.bak "/^\[$name\]/,/^\[/{ /^\[/!d; /^\[$name\]/d; }" "$config_file"
+
+    # Clean up empty lines
+    sed -i.bak '/^$/N;/^\n$/d' "$config_file"
+
+    echo -e "${GREEN}✓${NC} Removed remote: $name"
+}
+
+# Test connectivity to remotes
+test_remotes() {
+    local target="$1"
+    local config_file="${VAMP_REMOTES_FILE:-$HOME/.config/vamp/remotes.conf}"
+
+    if [ ! -f "$config_file" ]; then
+        echo -e "${RED}No remotes configured${NC}"
+        return 1
+    fi
+
+    local remotes=$(vamp_ssh_list_remotes "$config_file")
+
+    echo -e "${CYAN}Testing remote connections:${NC}"
+    echo ""
+
+    while IFS='|' read -r name host port key project_dir; do
+        # Skip if specific target given and doesn't match
+        [ -n "$target" ] && [ "$target" != "$name" ] && continue
+
+        echo -n "  $name ($host)... "
+
+        if vamp_ssh_test_connection "$host" "$port" "$key"; then
+            echo -e "${GREEN}✓ connected${NC}"
+
+            # Check prerequisites
+            local missing=$(vamp_ssh_check_prereqs "$host" "$port" "$key")
+            if [ -n "$missing" ]; then
+                echo -e "    ${YELLOW}Missing: $missing${NC}"
+            else
+                echo -e "    ${DIM}All tools available${NC}"
+            fi
+        else
+            echo -e "${RED}✗ failed${NC}"
+        fi
+    done <<< "$remotes"
+}
+
+# Install vamp on a remote machine
+# Usage: vamp remote-install <target> [--check]
+remote_install() {
+    local target="$1"
+    local check_only=""
+
+    # Parse arguments
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --check)
+                check_only="yes"
+                shift
+                ;;
+            *)
+                target="$1"
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$target" ]; then
+        echo -e "${RED}Usage: vamp remote-install <target> [--check]${NC}"
+        echo ""
+        echo "Target formats:"
+        echo "  remote-name          Configured remote"
+        echo "  user@host            Direct SSH"
+        echo ""
+        echo "Options:"
+        echo "  --check              Only check what's missing, don't install"
+        return 1
+    fi
+
+    # Parse the target
+    local parsed=$(vamp_ssh_parse_target "$target")
+    if [ -z "$parsed" ]; then
+        echo -e "${RED}Invalid target: $target${NC}"
+        return 1
+    fi
+
+    IFS='|' read -r type host port key project_dir <<< "$parsed"
+
+    echo -e "${CYAN}  ♪♫ vamp remote-install ♫♪${NC}"
+    echo -e "${GREEN}  Target:${NC} $host"
+    echo ""
+
+    # Test connectivity
+    echo -e "${DIM}Testing connection...${NC}"
+    if ! vamp_ssh_test_connection "$host" "$port" "$key"; then
+        echo -e "${RED}Cannot connect to $host${NC}"
+        return 1
+    fi
+    echo -e "  ${GREEN}✓${NC} Connected"
+
+    # Detect remote OS
+    echo ""
+    echo -e "${DIM}Detecting remote OS...${NC}"
+    local remote_os=$(vamp_ssh_get_os "$host" "$port" "$key")
+    echo -e "  OS: $remote_os"
+
+    # Detect package manager
+    local pkg_cmd=""
+    if vamp_ssh_has_command "$host" "apt" "$port" "$key"; then
+        pkg_cmd="sudo apt-get install -y"
+        echo -e "  Package manager: apt"
+    elif vamp_ssh_has_command "$host" "dnf" "$port" "$key"; then
+        pkg_cmd="sudo dnf install -y"
+        echo -e "  Package manager: dnf"
+    elif vamp_ssh_has_command "$host" "yum" "$port" "$key"; then
+        pkg_cmd="sudo yum install -y"
+        echo -e "  Package manager: yum"
+    elif vamp_ssh_has_command "$host" "pacman" "$port" "$key"; then
+        pkg_cmd="sudo pacman -S --noconfirm"
+        echo -e "  Package manager: pacman"
+    elif vamp_ssh_has_command "$host" "brew" "$port" "$key"; then
+        pkg_cmd="brew install"
+        echo -e "  Package manager: brew"
+    else
+        echo -e "  ${YELLOW}No supported package manager found${NC}"
+    fi
+
+    # Check what's installed
+    echo ""
+    echo -e "${CYAN}Checking dependencies:${NC}"
+
+    local missing=()
+
+    # Required: tmux
+    if vamp_ssh_has_command "$host" "tmux" "$port" "$key"; then
+        echo -e "  ${GREEN}✓${NC} tmux"
+    else
+        echo -e "  ${RED}✗${NC} tmux"
+        missing+=("tmux")
+    fi
+
+    # Recommended: yazi, htop, fzf, jq
+    for tool in yazi htop fzf jq git; do
+        if vamp_ssh_has_command "$host" "$tool" "$port" "$key"; then
+            echo -e "  ${GREEN}✓${NC} $tool"
+        else
+            echo -e "  ${YELLOW}○${NC} $tool (recommended)"
+            missing+=("$tool")
+        fi
+    done
+
+    # Check for vamp
+    if vamp_ssh_has_command "$host" "vamp" "$port" "$key"; then
+        echo -e "  ${GREEN}✓${NC} vamp"
+    else
+        echo -e "  ${RED}✗${NC} vamp"
+        missing+=("vamp")
+    fi
+
+    # Check for Claude Code
+    if vamp_ssh_has_command "$host" "claude" "$port" "$key"; then
+        echo -e "  ${GREEN}✓${NC} claude"
+    else
+        echo -e "  ${YELLOW}○${NC} claude (required for full functionality)"
+    fi
+
+    # If only checking, stop here
+    if [ "$check_only" = "yes" ]; then
+        echo ""
+        if [ ${#missing[@]} -eq 0 ]; then
+            echo -e "${GREEN}All dependencies installed!${NC}"
+        else
+            echo -e "${YELLOW}Missing:${NC} ${missing[*]}"
+        fi
+        return 0
+    fi
+
+    # Nothing missing?
+    if [ ${#missing[@]} -eq 0 ]; then
+        echo ""
+        echo -e "${GREEN}All dependencies already installed!${NC}"
+        return 0
+    fi
+
+    echo ""
+    echo -e "${CYAN}Installing missing dependencies...${NC}"
+
+    # Install system packages
+    local sys_packages=()
+    for pkg in "${missing[@]}"; do
+        case "$pkg" in
+            tmux|htop|fzf|jq|git)
+                sys_packages+=("$pkg")
+                ;;
+        esac
+    done
+
+    if [ ${#sys_packages[@]} -gt 0 ] && [ -n "$pkg_cmd" ]; then
+        echo ""
+        echo "Installing: ${sys_packages[*]}"
+        for pkg in "${sys_packages[@]}"; do
+            echo -n "  $pkg... "
+            if vamp_ssh_exec "$host" "$pkg_cmd $pkg 2>/dev/null" "$port" "$key" >/dev/null 2>&1; then
+                echo -e "${GREEN}✓${NC}"
+            else
+                echo -e "${YELLOW}manual install needed${NC}"
+            fi
+        done
+    fi
+
+    # Install yazi (special handling - may need cargo or custom install)
+    if [[ " ${missing[*]} " =~ " yazi " ]]; then
+        echo ""
+        echo -e "${DIM}yazi may need manual installation:${NC}"
+        echo "  https://yazi-rs.github.io/docs/installation"
+    fi
+
+    # Install vamp
+    if [[ " ${missing[*]} " =~ " vamp " ]]; then
+        echo ""
+        echo -e "${CYAN}Installing vamp on remote...${NC}"
+
+        # Create directories
+        vamp_ssh_exec "$host" "mkdir -p ~/.local/bin ~/.local/share/vamp ~/.config/vamp" "$port" "$key"
+
+        # Get local vamp script path
+        local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        local lib_dir="$(dirname "$script_dir")/lib"
+
+        # Copy vamp script
+        echo -n "  Copying vamp... "
+        if cat "$script_dir/vamp" | vamp_ssh_exec "$host" "cat > ~/.local/bin/vamp && chmod +x ~/.local/bin/vamp" "$port" "$key"; then
+            echo -e "${GREEN}✓${NC}"
+        else
+            echo -e "${RED}failed${NC}"
+        fi
+
+        # Copy vamp-utils.sh
+        echo -n "  Copying vamp-utils.sh... "
+        if cat "$lib_dir/vamp-utils.sh" | vamp_ssh_exec "$host" "cat > ~/.local/share/vamp/vamp-utils.sh" "$port" "$key"; then
+            echo -e "${GREEN}✓${NC}"
+        else
+            echo -e "${RED}failed${NC}"
+        fi
+
+        # Copy vamp-ssh.sh
+        echo -n "  Copying vamp-ssh.sh... "
+        if cat "$lib_dir/vamp-ssh.sh" | vamp_ssh_exec "$host" "cat > ~/.local/share/vamp/vamp-ssh.sh" "$port" "$key"; then
+            echo -e "${GREEN}✓${NC}"
+        else
+            echo -e "${RED}failed${NC}"
+        fi
+
+        # Add to PATH
+        echo -n "  Configuring PATH... "
+        vamp_ssh_exec "$host" "grep -q '.local/bin' ~/.bashrc 2>/dev/null || echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" "$port" "$key"
+        vamp_ssh_exec "$host" "grep -q '.local/bin' ~/.zshrc 2>/dev/null || echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc 2>/dev/null || true" "$port" "$key"
+        echo -e "${GREEN}✓${NC}"
+
+        # Source vamp-utils
+        echo -n "  Configuring shell integration... "
+        vamp_ssh_exec "$host" "grep -q 'vamp-utils.sh' ~/.bashrc 2>/dev/null || echo '[ -f ~/.local/share/vamp/vamp-utils.sh ] && source ~/.local/share/vamp/vamp-utils.sh' >> ~/.bashrc" "$port" "$key"
+        vamp_ssh_exec "$host" "grep -q 'vamp-utils.sh' ~/.zshrc 2>/dev/null || echo '[ -f ~/.local/share/vamp/vamp-utils.sh ] && source ~/.local/share/vamp/vamp-utils.sh' >> ~/.zshrc 2>/dev/null || true" "$port" "$key"
+        echo -e "${GREEN}✓${NC}"
+
+        # Verify
+        echo -n "  Verifying installation... "
+        if vamp_ssh_exec "$host" "~/.local/bin/vamp --version" "$port" "$key" >/dev/null 2>&1; then
+            echo -e "${GREEN}✓${NC}"
+        else
+            echo -e "${YELLOW}may need shell restart${NC}"
+        fi
+    fi
+
+    echo ""
+    echo -e "${GREEN}════════════════════════════════════════${NC}"
+    echo -e "${GREEN}  Installation complete!${NC}"
+    echo -e "${GREEN}════════════════════════════════════════${NC}"
+    echo ""
+    echo "Next steps:"
+    echo "  1. Ensure Claude Code CLI is installed on remote"
+    echo "     (See: https://docs.anthropic.com/claude-code)"
+    echo "  2. Start a remote session:"
+    echo "     vamp ssh $target"
+    echo ""
+}
+
+# Manage remotes subcommand
+manage_remotes() {
+    local action="${1:-list}"
+    shift 2>/dev/null || true
+
+    case "$action" in
+        list|ls)
+            list_remotes
+            ;;
+        add)
+            add_remote "$@"
+            ;;
+        remove|rm)
+            remove_remote "$@"
+            ;;
+        test)
+            test_remotes "$@"
+            ;;
+        *)
+            echo -e "${CYAN}vamp remotes${NC} - Manage remote hosts"
+            echo ""
+            echo "Usage:"
+            echo "  vamp remotes              List configured remotes"
+            echo "  vamp remotes add [name]   Add a new remote"
+            echo "  vamp remotes remove <n>   Remove a remote"
+            echo "  vamp remotes test [name]  Test connectivity"
+            ;;
+    esac
+}
+
+# List sessions with remote support
+list_sessions_extended() {
+    local show_remote="${1:-}"
+
+    # Local sessions
+    echo -e "${CYAN}Local sessions:${NC}"
+    local sessions=$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep "^vamp-" || true)
+    if [ -z "$sessions" ]; then
+        echo -e "  ${DIM}No active sessions${NC}"
+    else
+        echo "$sessions" | while read -r session; do
+            local project="${session#vamp-}"
+            local windows=$(tmux list-windows -t "$session" -F '#{window_name}' 2>/dev/null | tr '\n' ' ')
+            echo -e "  ${GREEN}●${NC} $project ${DIM}[$windows]${NC}"
+        done
+    fi
+
+    # Remote sessions (if requested)
+    if [ "$show_remote" = "--remote" ] || [ "$show_remote" = "--all" ]; then
+        local config_file="${VAMP_REMOTES_FILE:-$HOME/.config/vamp/remotes.conf}"
+
+        if [ -f "$config_file" ]; then
+            local remotes=$(vamp_ssh_list_remotes "$config_file")
+
+            while IFS='|' read -r name host port key project_dir; do
+                echo ""
+                echo -e "${CYAN}Remote ($name):${NC}"
+
+                local remote_sessions=$(vamp_ssh_tmux_sessions "$host" "$port" "$key" 2>/dev/null)
+                if [ -z "$remote_sessions" ]; then
+                    echo -e "  ${DIM}No active sessions${NC}"
+                else
+                    echo "$remote_sessions" | while read -r session; do
+                        local project="${session#vamp-}"
+                        echo -e "  ${GREEN}●${NC} $project ${DIM}[on $name]${NC}"
+                    done
+                fi
+            done <<< "$remotes"
+        fi
+    fi
+}
+
+# Attach to session with remote support
+attach_session_extended() {
+    local name="$1"
+    local remote_host="$2"
+
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp attach <session-name> [--host <remote>]${NC}"
+        list_sessions_extended "--all"
+        return 1
+    fi
+
+    # Remote attachment
+    if [ -n "$remote_host" ]; then
+        local parsed=$(vamp_ssh_parse_target "$remote_host")
+        if [ -z "$parsed" ]; then
+            echo -e "${RED}Invalid remote: $remote_host${NC}"
+            return 1
+        fi
+
+        IFS='|' read -r type host port key project_dir <<< "$parsed"
+
+        echo -e "${CYAN}Attaching to $name on $remote_host...${NC}"
+        vamp_ssh_attach_session "$host" "$name" "$port" "$key"
+        return $?
+    fi
+
+    # Local attachment (original behavior)
+    local session="vamp-$name"
+    if tmux has-session -t "$session" 2>/dev/null; then
+        tmux attach-session -t "$session"
+    else
+        echo -e "${RED}Session '$session' not found${NC}"
+        list_sessions_extended
+        return 1
+    fi
+}
+
+# Kill session with remote support
+kill_session_extended() {
+    local name="$1"
+    local remote_host="$2"
+
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp kill <session-name> [--host <remote>]${NC}"
+        list_sessions_extended "--all"
+        return 1
+    fi
+
+    # Remote kill
+    if [ -n "$remote_host" ]; then
+        local parsed=$(vamp_ssh_parse_target "$remote_host")
+        if [ -z "$parsed" ]; then
+            echo -e "${RED}Invalid remote: $remote_host${NC}"
+            return 1
+        fi
+
+        IFS='|' read -r type host port key project_dir <<< "$parsed"
+
+        echo -e "${CYAN}Killing $name on $remote_host...${NC}"
+        if vamp_ssh_kill_session "$host" "$name" "$port" "$key"; then
+            echo -e "${GREEN}✓${NC} Killed session: vamp-$name on $remote_host"
+        else
+            echo -e "${RED}Failed to kill session${NC}"
+            return 1
+        fi
+        return 0
+    fi
+
+    # Local kill (original behavior)
+    local session="vamp-$name"
+    if tmux kill-session -t "$session" 2>/dev/null; then
+        echo -e "${GREEN}Killed session: $session${NC}"
+    else
+        echo -e "${RED}Session '$session' not found${NC}"
+    fi
 }
 
 # ============================================
@@ -1216,6 +1960,7 @@ start_swarm() {
     local ACTION=""
     local CLOSE_WINDOW=""
     local AUTO_CONFIRM=""
+    local REMOTE_HOST=""
 
     # Parse arguments
     while [[ $# -gt 0 ]]; do
@@ -1228,6 +1973,14 @@ start_swarm() {
             --workers=*)
                 WORKER_COUNT="${1#*=}"
                 EXPLICIT_WORKERS="yes"
+                shift
+                ;;
+            --host)
+                REMOTE_HOST="$2"
+                shift 2
+                ;;
+            --host=*)
+                REMOTE_HOST="${1#*=}"
                 shift
                 ;;
             --status)
@@ -1323,6 +2076,90 @@ start_swarm() {
     if ! [[ "$WORKER_COUNT" =~ ^[0-9]+$ ]] || [ "$WORKER_COUNT" -lt 1 ] || [ "$WORKER_COUNT" -gt 8 ]; then
         echo -e "${RED}Error: Worker count must be 1-8${NC}"
         return 1
+    fi
+
+    # Handle remote swarm mode
+    if [ -n "$REMOTE_HOST" ]; then
+        local parsed=$(vamp_ssh_parse_target "$REMOTE_HOST")
+        if [ -z "$parsed" ]; then
+            echo -e "${RED}Invalid remote: $REMOTE_HOST${NC}"
+            return 1
+        fi
+
+        IFS='|' read -r type host port key project_dir <<< "$parsed"
+
+        echo -e "${CYAN}  ♪♫ vamp swarm (remote) 🐝 ♫♪${NC}"
+        echo -e "${GREEN}  Host:${NC} $host"
+
+        # Build the remote command (escape path for shell safety)
+        local safe_dir=$(vamp_ssh_escape_path "$project_dir")
+        local remote_cmd="cd '${safe_dir}' && vamp swarm"
+
+        if [ -n "$EXPLICIT_WORKERS" ]; then
+            remote_cmd+=" -w $WORKER_COUNT"
+        fi
+
+        case "$ACTION" in
+            status)
+                remote_cmd+=" --status"
+                ;;
+            cleanup)
+                remote_cmd+=" --cleanup"
+                ;;
+            merge)
+                remote_cmd+=" --merge"
+                ;;
+            finish)
+                remote_cmd+=" --finish"
+                ;;
+            finish-branches)
+                remote_cmd+=" --finish --delete-branches"
+                ;;
+        esac
+
+        [ "$AUTO_CONFIRM" = "yes" ] && remote_cmd+=" --yes"
+        [ "$CLOSE_WINDOW" = "yes" ] && remote_cmd+=" --close"
+
+        # For status, we can run non-interactively
+        if [ "$ACTION" = "status" ]; then
+            echo ""
+            vamp_ssh_exec "$host" "$remote_cmd" "$port" "$key"
+            return $?
+        fi
+
+        # For other operations, need interactive session
+
+        # SECURITY: Validate timeout is numeric
+        local timeout="${VAMP_SSH_TIMEOUT:-10}"
+        if [[ ! "$timeout" =~ ^[0-9]+$ ]]; then
+            timeout=10
+        fi
+
+        # SECURITY: Validate port
+        if [[ ! "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+            echo -e "${RED}Invalid port number${NC}"
+            return 1
+        fi
+
+        local ssh_opts="-t"
+        ssh_opts+=" -o ConnectTimeout=$timeout"
+        ssh_opts+=" -o StrictHostKeyChecking=ask"
+        # SECURITY: Disable forwarding
+        ssh_opts+=" -o ForwardAgent=no"
+        ssh_opts+=" -o ForwardX11=no"
+        ssh_opts+=" -o AllowTcpForwarding=no"
+        ssh_opts+=" -o AllowStreamLocalForwarding=no"
+        ssh_opts+=" -o EscapeChar=none"
+
+        [ "$port" != "22" ] && ssh_opts+=" -p $port"
+
+        if [ -n "$key" ]; then
+            key="${key/#\~/$HOME}"
+            [ -f "$key" ] && ssh_opts+=" -i $key"
+        fi
+
+        ssh $ssh_opts "$host" "$remote_cmd"
+        return $?
     fi
 
     # Handle actions
@@ -1425,18 +2262,55 @@ start_swarm() {
 # Main entry point
 # ============================================
 
+# Parse global flags first
+ARGS=()
+REMOTE_FLAG=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --host)
+            REMOTE_FLAG="$2"
+            shift 2
+            ;;
+        --host=*)
+            REMOTE_FLAG="${1#*=}"
+            shift
+            ;;
+        --remote)
+            # For list command
+            ARGS+=("$1")
+            shift
+            ;;
+        --all)
+            # For list command
+            ARGS+=("$1")
+            shift
+            ;;
+        *)
+            ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+# Restore positional parameters
+set -- "${ARGS[@]}"
+
 case "${1:-}" in
     help|--help|-h)
         show_help
         ;;
     list|ls)
-        list_sessions
+        shift
+        list_sessions_extended "$@"
         ;;
     attach|a)
-        attach_session "$2"
+        shift
+        attach_session_extended "$1" "$REMOTE_FLAG"
         ;;
     kill|k)
-        kill_session "$2"
+        shift
+        kill_session_extended "$1" "$REMOTE_FLAG"
         ;;
     killall)
         kill_all_sessions
@@ -1447,6 +2321,18 @@ case "${1:-}" in
     setup)
         setup_beads
         ;;
+    ssh)
+        shift
+        ssh_session "$@"
+        ;;
+    remotes|remote)
+        shift
+        manage_remotes "$@"
+        ;;
+    remote-install)
+        shift
+        remote_install "$@"
+        ;;
     swarm)
         shift
         start_swarm "$@"
@@ -1455,6 +2341,11 @@ case "${1:-}" in
         echo "vamp v${VAMP_VERSION}"
         ;;
     *)
-        start_session "$1"
+        # Check if it looks like a remote target (has @ or is a configured remote)
+        if [[ "$1" =~ @ ]] || [ -n "$(vamp_ssh_get_remote "${1%%:*}" 2>/dev/null)" ]; then
+            ssh_session "$1"
+        else
+            start_session "$1"
+        fi
         ;;
 esac
