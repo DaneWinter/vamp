@@ -1844,6 +1844,31 @@ state_update_agent_status() {
        "$state_file" > "$tmp" && mv "$tmp" "$state_file"
 }
 
+# Send notification when agent status changes to stopped or waiting
+notify_agent() {
+    local agent_name="$1"
+    local new_status="$2"
+    local session_name="$3"
+
+    local title="vamp"
+    local message=""
+    case "$new_status" in
+        stopped)  message="${agent_name} finished" ;;
+        waiting)  message="${agent_name} needs input" ;;
+        *)        return 0 ;;
+    esac
+
+    # macOS native notification
+    if command -v osascript &>/dev/null; then
+        osascript -e "display notification \"$message\" with title \"$title\"" 2>/dev/null &
+    fi
+
+    # Terminal bell to sidebar pane (triggers Ghostty dock bounce)
+    if [ -n "$session_name" ]; then
+        tmux send-keys -t "${session_name}:0.1" "$(printf '\a')" 2>/dev/null || true
+    fi
+}
+
 # Get the currently focused agent from state
 state_get_focused_agent() {
     local project_dir="$1"
@@ -1892,6 +1917,7 @@ state_refresh() {
         if ! echo "$windows" | grep -q "^${agent_id}$"; then
             if [ "$agent_status" != "stopped" ]; then
                 state_update_agent_status "$project_dir" "$agent_id" "stopped"
+                notify_agent "$agent_id" "stopped" "$session_name"
             fi
             continue
         fi
@@ -1909,6 +1935,7 @@ state_refresh() {
                 # Shell is running, not the agent — mark stopped
                 if [ "$agent_status" = "running" ]; then
                     state_update_agent_status "$project_dir" "$agent_id" "stopped"
+                    notify_agent "$agent_id" "stopped" "$session_name"
                 fi
                 ;;
         esac
@@ -2504,6 +2531,26 @@ command_watcher() {
 
         # Refresh agent state every cycle
         (state_refresh "$project_dir") 2>/dev/null || true
+
+        # Check for agents needing input (waiting status) and notify
+        if command -v jq &>/dev/null; then
+            local prev_status_file="$project_dir/$VAMP_DIR/.prev_status"
+            local current_statuses
+            current_statuses=$(jq -r '.agents[] | "\(.id)|\(.status)"' "$project_dir/$VAMP_DIR/state.json" 2>/dev/null)
+            if [ -n "$current_statuses" ]; then
+                while IFS='|' read -r aid astatus; do
+                    [ -z "$aid" ] && continue
+                    local prev=""
+                    if [ -f "$prev_status_file" ]; then
+                        prev=$(grep "^${aid}|" "$prev_status_file" 2>/dev/null | cut -d'|' -f2)
+                    fi
+                    if [ "$astatus" = "waiting" ] && [ "$prev" != "waiting" ]; then
+                        notify_agent "$aid" "waiting" "$session_name"
+                    fi
+                done <<< "$current_statuses"
+                echo "$current_statuses" > "$prev_status_file"
+            fi
+        fi
 
         # Update files data every 5 seconds
         # Run data updates in subshells so crashes don't kill watcher
