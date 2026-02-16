@@ -2554,7 +2554,7 @@ command_watcher() {
 
             # Validate action is a known command
             case "$action" in
-                create|kill|focus|pause|restart|rename|merge) ;;
+                create|kill|focus|pause|restart|rename|merge|yazi) ;;
                 *) log_debug "command_watcher: unknown action '$action', skipping"; continue ;;
             esac
 
@@ -2609,6 +2609,12 @@ command_watcher() {
                 merge)
                     (cd "$project_dir" && agent_merge "--all") 2>/dev/null
                     log_activity "$project_dir" "system" "agent_merge" "all"
+                    ;;
+                yazi)
+                    if [ -n "$session_name" ]; then
+                        tmux send-keys -t "${session_name}:0.2" "yazi" Enter 2>/dev/null || true
+                        log_activity "$project_dir" "system" "yazi_open" ""
+                    fi
                     ;;
             esac
         done <<< "$parsed"
