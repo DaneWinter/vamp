@@ -137,7 +137,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
             let idle = agents.iter().filter(|a| a.status != "running" && a.status != "waiting" && a.status != "error").count();
             let tok_str = if totals.tokens > 1000 { format!("{}K", totals.tokens / 1000) } else { format!("{}", totals.tokens) };
             if agents.is_empty() {
-                " \u{2669}0  [A]dd  [q]uit".to_string()
+                " 0 agents  [A]dd  [y]azi  [q]uit".to_string()
             } else {
                 format!(" \u{2669}{}  \u{1d13e}{}  \u{25cb}{}  [A]dd [X]kill [R]ename  tok:{} ${:.2}", running, waiting, idle, tok_str, totals.cost_usd)
             }
@@ -166,7 +166,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
         }
         Tab::Files => {
             let (files, dirs) = tabs::files::count_entries(&app.tree_state.entries);
-            format!(" {} files  {} dirs  [Enter]toggle", files, dirs)
+            format!(" {} files  {} dirs  [Enter]toggle [y]azi", files, dirs)
         }
         Tab::Metrics => {
             let sys = &app.metrics_state.system;

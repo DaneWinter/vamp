@@ -279,6 +279,12 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App,
                             send_cmd(app, commands::Command::merge("--all"));
                         }
 
+                        // Yazi file explorer
+                        KeyCode::Char('y') => {
+                            send_cmd(app, commands::Command::yazi());
+                            app.set_status("opening yazi...".to_string(), 5);
+                        }
+
                         _ => {}
                     }
                 }

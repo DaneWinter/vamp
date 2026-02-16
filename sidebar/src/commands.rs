@@ -75,6 +75,15 @@ impl Command {
             name: None,
         }
     }
+
+    pub fn yazi() -> Self {
+        Self {
+            action: "yazi".to_string(),
+            id: None,
+            agent_type: None,
+            name: None,
+        }
+    }
 }
 
 /// Append a command to the commands file using atomic write
@@ -171,6 +180,16 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["action"], "merge");
         assert_eq!(v["id"], "--all");
+    }
+
+    #[test]
+    fn yazi_command_json() {
+        let cmd = Command::yazi();
+        let json = serde_json::to_string(&cmd).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["action"], "yazi");
+        assert!(v.get("id").is_none());
+        assert!(v.get("type").is_none());
     }
 
     #[test]
