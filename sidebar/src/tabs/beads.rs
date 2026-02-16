@@ -156,7 +156,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
             Span::styled(id_short, Style::default().fg(theme::DIM)),
             Span::raw(" "),
             Span::styled(&issue.title, title_style),
-            Span::styled(assignee, Style::default().fg(theme::KEYS)),
+            Span::styled(assignee, Style::default().fg(theme::SECONDARY)),
         ])));
     }
 

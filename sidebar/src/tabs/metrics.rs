@@ -27,9 +27,9 @@ fn status_icon_and_color(status: &str, process_status: &str) -> (&'static str, r
 /// Color for agent type
 fn agent_type_color(agent_type: &str) -> ratatui::style::Color {
     match agent_type {
-        "claude" => theme::BRASS,
-        "codex"  => theme::KEYS,
-        "cursor" => theme::GREEN,
+        "claude" => theme::ACCENT,
+        "codex"  => theme::SECONDARY,
+        "cursor" => theme::PEACH,
         _        => theme::FG,
     }
 }
@@ -121,7 +121,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     lines.push(Line::from(Span::styled(
         "  SYSTEM",
         Style::default()
-            .fg(theme::BRASS)
+            .fg(theme::ACCENT)
             .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(vec![
@@ -155,7 +155,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     lines.push(Line::from(Span::styled(
         "  CLAUDE (today)",
         Style::default()
-            .fg(theme::KEYS)
+            .fg(theme::SECONDARY)
             .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(vec![
@@ -200,14 +200,14 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(Span::styled(
             "  ACTIVITY (hourly)",
             Style::default()
-                .fg(theme::SAX)
+                .fg(theme::PEACH)
                 .add_modifier(Modifier::BOLD),
         )));
         lines.push(Line::from(vec![
             Span::styled("  ", Style::default()),
             Span::styled(
                 sparkline(&claude.hour_counts),
-                Style::default().fg(theme::BRASS),
+                Style::default().fg(theme::ACCENT),
             ),
         ]));
     }
@@ -218,7 +218,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::from(Span::styled(
             "  AGENTS",
             Style::default()
-                .fg(theme::BRASS)
+                .fg(theme::ACCENT)
                 .add_modifier(Modifier::BOLD),
         )));
         for agent in agents {

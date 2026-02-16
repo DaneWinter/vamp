@@ -16,7 +16,7 @@ fn event_color(event: &str) -> ratatui::style::Color {
         "agent_kill" | "kill" => theme::RED,
         "agent_pause" | "pause" => theme::YELLOW,
         "agent_resume" | "resume" => theme::GREEN,
-        "commit" | "git_commit" => theme::KEYS,
+        "commit" | "git_commit" => theme::SECONDARY,
         "bead_close" | "bead_create" => theme::CYAN,
         "error" => theme::RED,
         _ => theme::FG,
@@ -26,11 +26,11 @@ fn event_color(event: &str) -> ratatui::style::Color {
 /// Agent name color
 fn agent_color(agent: &str) -> ratatui::style::Color {
     if agent.starts_with("claude") || agent == "main" {
-        theme::BRASS
+        theme::ACCENT
     } else if agent.starts_with("codex") {
-        theme::KEYS
+        theme::SECONDARY
     } else if agent.starts_with("cursor") {
-        theme::GREEN
+        theme::PEACH
     } else {
         theme::FG
     }

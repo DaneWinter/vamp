@@ -24,9 +24,9 @@ fn status_color(status: &str) -> ratatui::style::Color {
 /// Color for agent name (based on type)
 fn agent_color_by_type(agent_type: &str) -> ratatui::style::Color {
     match agent_type {
-        "claude" => theme::BRASS,
-        "codex" => theme::KEYS,
-        "cursor" => theme::GREEN,
+        "claude" => theme::ACCENT,
+        "codex" => theme::SECONDARY,
+        "cursor" => theme::PEACH,
         _ => theme::FG,
     }
 }
@@ -34,11 +34,11 @@ fn agent_color_by_type(agent_type: &str) -> ratatui::style::Color {
 /// Color for agent name (based on name prefix)
 fn agent_color(agent: &str) -> ratatui::style::Color {
     if agent.starts_with("claude") || agent == "main" {
-        theme::BRASS
+        theme::ACCENT
     } else if agent.starts_with("codex") {
-        theme::KEYS
+        theme::SECONDARY
     } else if agent.starts_with("cursor") {
-        theme::GREEN
+        theme::PEACH
     } else {
         theme::FG
     }
@@ -108,18 +108,18 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     if !branches.is_empty() {
         items.push(ListItem::new(Line::from(Span::styled(
             "  BRANCHES",
-            Style::default().fg(theme::KEYS).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD),
         ))));
 
         for branch in branches {
             let current_marker = if branch.is_current {
-                Span::styled("\u{2605} ", Style::default().fg(theme::BRASS)) // ★
+                Span::styled("\u{2605} ", Style::default().fg(theme::ACCENT)) // ★
             } else {
                 Span::styled("  ", Style::default())
             };
 
             let name_color = if branch.is_agent {
-                theme::SAX
+                theme::PEACH
             } else if branch.is_current {
                 theme::BRIGHT
             } else {
@@ -179,7 +179,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     if !worktrees.is_empty() {
         items.push(ListItem::new(Line::from(Span::styled(
             "  WORKTREES",
-            Style::default().fg(theme::BRASS).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
         ))));
 
         for wt in worktrees {
@@ -192,7 +192,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
             let ahead_span = if wt.commits_ahead > 0 {
                 Span::styled(
                     format!(" +{}", wt.commits_ahead),
-                    Style::default().fg(theme::KEYS),
+                    Style::default().fg(theme::SECONDARY),
                 )
             } else {
                 Span::styled(" +0", Style::default().fg(theme::DIM))

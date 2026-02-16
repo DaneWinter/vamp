@@ -24,9 +24,9 @@ fn status_icon(status: &str) -> &'static str {
 /// Color for agent type group
 fn type_color(agent_type: &str) -> ratatui::style::Color {
     match agent_type {
-        "claude" => theme::BRASS,
-        "codex" => theme::KEYS,
-        "cursor" => theme::GREEN,
+        "claude" => theme::ACCENT,
+        "codex" => theme::SECONDARY,
+        "cursor" => theme::PEACH,
         _ => theme::FG,
     }
 }
@@ -112,7 +112,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 
                 // Star indicator for focused agent
                 let focus_indicator = if is_focused {
-                    Span::styled("\u{2605} ", Style::default().fg(theme::BRASS))
+                    Span::styled("\u{2605} ", Style::default().fg(theme::ACCENT))
                 } else {
                     Span::styled("  ", Style::default())
                 };

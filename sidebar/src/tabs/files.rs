@@ -117,7 +117,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
             items.push(ListItem::new(Line::from(vec![
                 Span::styled(
                     format!("  {}{} ", indent, arrow),
-                    Style::default().fg(theme::BRASS).bg(bg),
+                    Style::default().fg(theme::ACCENT).bg(bg),
                 ),
                 Span::styled(
                     format!("{}/", name),

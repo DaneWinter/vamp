@@ -36,15 +36,9 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 fn render_header(frame: &mut Frame, area: Rect) {
     let header = Paragraph::new(Line::from(vec![
         Span::styled(
-            " \u{266b} ",
+            " vamp",
             Style::default()
-                .fg(theme::BRASS)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "vamp sessions",
-            Style::default()
-                .fg(theme::BRIGHT)
+                .fg(theme::ACCENT)
                 .add_modifier(Modifier::BOLD),
         ),
     ]))
@@ -77,7 +71,7 @@ fn render_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
 
             let num_style = if *tab == app.active_tab {
                 Style::default()
-                    .fg(theme::BRASS)
+                    .fg(theme::ACCENT)
                     .bg(theme::BG_SEL)
                     .add_modifier(Modifier::BOLD)
             } else {
@@ -124,7 +118,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
         if std::time::Instant::now() < expiry {
             let footer = Paragraph::new(Line::from(vec![
                 Span::styled(" ", Style::default()),
-                Span::styled(&msg, Style::default().fg(theme::BRASS)),
+                Span::styled(&msg, Style::default().fg(theme::ACCENT)),
             ]))
             .style(Style::default().bg(theme::BG_ALT));
             frame.render_widget(footer, area);
@@ -216,7 +210,7 @@ fn render_dialog(frame: &mut Frame, area: Rect, app: &App) {
                 .border_style(Style::default().fg(theme::BORDER))
                 .title(Span::styled(
                     " add agent ",
-                    Style::default().fg(theme::BRASS).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
                 ))
                 .style(Style::default().bg(theme::BG_ALT));
             frame.render_widget(block, popup);
@@ -227,7 +221,7 @@ fn render_dialog(frame: &mut Frame, area: Rect, app: &App) {
             for (i, agent_type) in AGENT_TYPES.iter().enumerate() {
                 if i == *selected {
                     lines.push(Line::from(vec![
-                        Span::styled("\u{25b8} ", Style::default().fg(theme::BRASS)),
+                        Span::styled("\u{25b8} ", Style::default().fg(theme::ACCENT)),
                         Span::styled(
                             *agent_type,
                             Style::default().fg(theme::BRIGHT).add_modifier(Modifier::BOLD),
@@ -292,7 +286,7 @@ fn render_dialog(frame: &mut Frame, area: Rect, app: &App) {
                 .border_style(Style::default().fg(theme::BORDER))
                 .title(Span::styled(
                     " rename agent ",
-                    Style::default().fg(theme::BRASS).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
                 ))
                 .style(Style::default().bg(theme::BG_ALT));
             frame.render_widget(block, popup);
@@ -302,7 +296,7 @@ fn render_dialog(frame: &mut Frame, area: Rect, app: &App) {
             let lines = vec![
                 Line::from(vec![
                     Span::styled(input.as_str(), Style::default().fg(theme::BRIGHT)),
-                    Span::styled("_", Style::default().fg(theme::BRASS)),
+                    Span::styled("_", Style::default().fg(theme::ACCENT)),
                 ]),
                 Line::from(""),
                 Line::from(Span::styled(
@@ -345,7 +339,7 @@ fn render_dialog(frame: &mut Frame, area: Rect, app: &App) {
                     .border_style(Style::default().fg(theme::BORDER))
                     .title(Span::styled(
                         " issue detail ",
-                        Style::default().fg(theme::KEYS).add_modifier(Modifier::BOLD),
+                        Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD),
                     ))
                     .style(Style::default().bg(theme::BG_ALT));
                 frame.render_widget(block, popup);
@@ -399,7 +393,7 @@ fn render_dialog(frame: &mut Frame, area: Rect, app: &App) {
                 ]));
                 lines.push(Line::from(vec![
                     Span::styled(" assignee ", Style::default().fg(theme::DIM)),
-                    Span::styled(&assignee, Style::default().fg(theme::KEYS)),
+                    Span::styled(&assignee, Style::default().fg(theme::SECONDARY)),
                 ]));
 
                 // Dependencies
