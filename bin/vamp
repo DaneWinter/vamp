@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # vamp: Terminal-native Claude Code development environment
-# Like a jazz vamp - keeps the rhythm while you improvise with Claude
+# Terminal-native development environment for Claude Code
 #
 # Usage: vamp [project-dir]
 #        vamp status
@@ -443,8 +443,15 @@ init_project() {
     local hooks_dir="$HOME/.claude/hooks"
     local global_claude_md="$HOME/.claude/CLAUDE.md"
 
-    # Check Claude Code hooks
-    if [ ! -d "$hooks_dir" ] || [ -z "$(ls -A "$hooks_dir" 2>/dev/null)" ]; then
+    # Check Claude Code hooks (settings.json hooks or legacy .sh files)
+    local has_hooks=false
+    if [ -f "$HOME/.claude/settings.json" ] && command -v jq &>/dev/null && \
+       jq -e '.hooks | length > 0' "$HOME/.claude/settings.json" &>/dev/null; then
+        has_hooks=true
+    elif [ -d "$hooks_dir" ] && [ -n "$(ls -A "$hooks_dir" 2>/dev/null)" ]; then
+        has_hooks=true
+    fi
+    if [ "$has_hooks" = false ]; then
         echo -e "  ${YELLOW}⚠${NC} Claude Code hooks not installed"
         setup_needed=true
     fi
@@ -1143,11 +1150,23 @@ doctor() {
         warnings+=("curl -fsSL https://raw.githubusercontent.com/Dicklesworthstone/beads_viewer/main/install.sh | bash")
     fi
 
-    # Check Claude Code hooks
+    # Check Claude Code hooks (settings.json hooks or legacy .sh files)
     local hooks_dir="$HOME/.claude/hooks"
-    if [ -d "$hooks_dir" ] && [ -n "$(ls -A "$hooks_dir" 2>/dev/null)" ]; then
+    local hooks_found=false
+    local hooks_msg=""
+    if [ -f "$HOME/.claude/settings.json" ] && command -v jq &>/dev/null && \
+       jq -e '.hooks | length > 0' "$HOME/.claude/settings.json" &>/dev/null; then
+        local hook_count
+        hook_count=$(jq '.hooks | length' "$HOME/.claude/settings.json")
+        hooks_msg="$hook_count hook events in settings.json"
+        hooks_found=true
+    elif [ -d "$hooks_dir" ] && [ -n "$(ls -A "$hooks_dir" 2>/dev/null)" ]; then
         local hook_count=$(ls -1 "$hooks_dir"/*.sh 2>/dev/null | wc -l | tr -d ' ')
-        echo -e "  ${GREEN}✓${NC} Claude Code hooks installed ($hook_count hooks)"
+        hooks_msg="$hook_count .sh hooks"
+        hooks_found=true
+    fi
+    if [ "$hooks_found" = true ]; then
+        echo -e "  ${GREEN}✓${NC} Claude Code hooks installed ($hooks_msg)"
     else
         echo -e "  ${RED}✗${NC} Claude Code hooks not installed"
         fixes+=("vamp setup  # installs beads hooks for Claude Code")
@@ -2694,12 +2713,12 @@ start_session() {
     tmux set-option -t "$SESSION_NAME" mouse on
     tmux set-option -t "$SESSION_NAME" focus-events on
 
-    # Blue Note styling — match sidebar palette
+    # Catppuccin Macchiato — match sidebar palette
     tmux set-option -t "$SESSION_NAME" status-right "vamp v${VAMP_VERSION} | %H:%M"
-    tmux set-option -t "$SESSION_NAME" status-style "bg=#1c1712,fg=#c4a882"
-    tmux set-option -t "$SESSION_NAME" status-left-style "fg=#d4943a,bold"
-    tmux set-option -t "$SESSION_NAME" status-right-style "fg=#6b5740"
-    tmux set-option -t "$SESSION_NAME" pane-border-style "fg=#4a3828"
+    tmux set-option -t "$SESSION_NAME" status-style "bg=#1e2030,fg=#cad3f5"
+    tmux set-option -t "$SESSION_NAME" status-left-style "fg=#c6a0f6,bold"
+    tmux set-option -t "$SESSION_NAME" status-right-style "fg=#6e738d"
+    tmux set-option -t "$SESSION_NAME" pane-border-style "fg=#5b6078"
     tmux set-option -t "$SESSION_NAME" pane-active-border-style "fg=#d4943a"
     tmux set-option -t "$SESSION_NAME" window-style "bg=#1c1712"
     tmux set-option -t "$SESSION_NAME" window-active-style "bg=#241e17"
