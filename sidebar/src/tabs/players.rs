@@ -12,8 +12,8 @@ use crate::theme;
 /// Status icon for agent state
 fn status_icon(status: &str) -> &'static str {
     match status {
-        "running" => "\u{2669}",  // ♩
-        "waiting" => "\u{1d13e}", // 𝄾
+        "running" => "\u{25cf}",  // ●
+        "waiting" => "\u{25c6}", // ◆
         "paused" => "\u{25cb}",   // ○
         "error" => "\u{2717}",    // ✗
         "stopped" => "\u{25a0}",  // ■

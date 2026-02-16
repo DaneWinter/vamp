@@ -2659,7 +2659,7 @@ command_watcher() {
                     ;;
                 yazi)
                     if [ -n "$session_name" ]; then
-                        tmux send-keys -t "${session_name}:0.2" "yazi" Enter 2>/dev/null || true
+                        tmux display-popup -E -w 80% -h 80% -d "$project_dir" -t "${session_name}" "yazi" 2>/dev/null || true
                         log_activity "$project_dir" "system" "yazi_open" ""
                     fi
                     ;;
@@ -2772,9 +2772,12 @@ start_session() {
     tmux set-option -t "$SESSION_NAME" status-left-style "fg=#c6a0f6,bold"
     tmux set-option -t "$SESSION_NAME" status-right-style "fg=#6e738d"
     tmux set-option -t "$SESSION_NAME" pane-border-style "fg=#5b6078"
-    tmux set-option -t "$SESSION_NAME" pane-active-border-style "fg=#d4943a"
-    tmux set-option -t "$SESSION_NAME" window-style "bg=#1c1712"
-    tmux set-option -t "$SESSION_NAME" window-active-style "bg=#241e17"
+    tmux set-option -t "$SESSION_NAME" pane-active-border-style "fg=#c6a0f6"
+    tmux set-option -t "$SESSION_NAME" window-style "bg=#1e2030"
+    tmux set-option -t "$SESSION_NAME" window-active-style "bg=#24273a"
+    tmux set-option -t "$SESSION_NAME" message-style "bg=#1e2030,fg=#cad3f5"
+    tmux set-option -t "$SESSION_NAME" message-command-style "bg=#1e2030,fg=#c6a0f6"
+    tmux set-option -t "$SESSION_NAME" mode-style "bg=#494d64,fg=#cad3f5"
 
     # Hide window tabs — users navigate via sidebar only
     tmux set-option -t "$SESSION_NAME" window-status-format ""

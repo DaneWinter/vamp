@@ -1,6 +1,4 @@
-# vamp 🎹
-
-> Like a jazz vamp - keeps the rhythm while you improvise with Claude
+# vamp
 
 Terminal-native development environment for Claude Code with a Ratatui sidebar for multi-agent orchestration and beads integration for persistent context management.
 
@@ -8,7 +6,7 @@ Terminal-native development environment for Claude Code with a Ratatui sidebar f
 
 - **One command** launches full dev environment
 - **Multi-agent mode** - run Claude, Codex, and Cursor agents in parallel with git worktree isolation
-- **Ratatui sidebar** - 6-tab TUI (players, charts, beads, setlist, files, metrics) with Blue Note jazz aesthetic
+- **Ratatui sidebar** - 6-tab TUI (players, charts, beads, setlist, files, metrics) with Catppuccin Macchiato theme
 - **Mouse support** for scrolling, pane selection, and resizing
 - **Beads integration** for persistent task/context management
 - **Session persistence** - detach and reattach anytime
@@ -98,9 +96,9 @@ Run multiple AI coding agents in parallel, each in its own isolated git worktree
 
 | Type | Group | Command |
 |------|-------|---------|
-| `claude` | BRASS | Claude Code CLI |
-| `codex` | KEYS | Codex CLI |
-| `cursor` | STRINGS | Cursor CLI |
+| `claude` | CLAUDE | Claude Code CLI |
+| `codex` | CODEX | Codex CLI |
+| `cursor` | CURSOR | Cursor CLI |
 
 ### Agent Commands
 
@@ -395,9 +393,7 @@ Tests run automatically on push and PR via GitHub Actions. See `.github/workflow
 
 ## Why "vamp"?
 
-In jazz, a **vamp** is a repeating musical figure that accompanies soloists during improvisation. It provides a stable foundation while allowing creative freedom.
-
-That's what this environment does - it keeps the rhythm (agent orchestration, file monitoring, task tracking) while you improvise solutions with Claude.
+A vamp is a repeating foundation that supports improvisation. This environment provides the stable base (agent orchestration, file monitoring, task tracking) while you focus on building with Claude.
 
 ## License
 

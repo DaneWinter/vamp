@@ -15,8 +15,8 @@ fn status_icon_and_color(status: &str, process_status: &str) -> (&'static str, r
         return ("\u{2717}", theme::RED); // ✗
     }
     match status {
-        "running" => ("\u{2669}", theme::GREEN),   // ♩
-        "waiting" => ("\u{1d13e}", theme::YELLOW),  // 𝄾
+        "running" => ("\u{25cf}", theme::GREEN),   // ●
+        "waiting" => ("\u{25c6}", theme::YELLOW),  // ◆
         "paused"  => ("\u{25cb}", theme::DIM),      // ○
         "error"   => ("\u{2717}", theme::RED),      // ✗
         "stopped" => ("\u{25a0}", theme::DIM),      // ■

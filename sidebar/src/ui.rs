@@ -139,7 +139,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
             if agents.is_empty() {
                 " 0 agents  [A]dd  [y]azi  [q]uit".to_string()
             } else {
-                format!(" \u{2669}{}  \u{1d13e}{}  \u{25cb}{}  [A]dd [X]kill [R]ename  tok:{} ${:.2}", running, waiting, idle, tok_str, totals.cost_usd)
+                format!(" \u{25cf}{}  \u{25c6}{}  \u{25cb}{}  [A]dd [X]kill [R]ename  tok:{} ${:.2}", running, waiting, idle, tok_str, totals.cost_usd)
             }
         }
         Tab::Charts => {

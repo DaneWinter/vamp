@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Vamp is a terminal-native development environment for Claude Code. It creates a 2-panel tmux workspace: Claude Code main stage (left) + a Ratatui sidebar (right) that manages multiple agents across 6 tabs with a "Blue Note Sessions" jazz aesthetic.
+Vamp is a terminal-native development environment for Claude Code. It creates a 2-panel tmux workspace: Claude Code (left) + a Ratatui sidebar (right) that manages multiple agents across 6 tabs with a Catppuccin Macchiato theme.
 
 ## Commands
 
@@ -79,7 +79,7 @@ bin/vamp (bash)                          sidebar/ (Rust/Ratatui)
 
 **sidebar/** - Rust/Ratatui sidebar application:
 - 6 tabs: players (agents), charts (git/files), beads (issues), setlist (activity), files (tree), metrics (system/claude)
-- Blue Note jazz aesthetic with warm color palette
+- Catppuccin Macchiato theme
 - Reads `.vamp/state.json` for agent data (polls mtime every 500ms)
 - Writes `.vamp/commands.json` for agent control
 - Keyboard: Tab/Shift-Tab cycles tabs, 1-6 direct select, A/X/f/p/r/R agent controls
