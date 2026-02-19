@@ -1351,7 +1351,7 @@ AGENT_CLAUDE_FLAGS="${VAMP_AGENT_CLAUDE_FLAGS:-$CLAUDE_FLAGS}"
 AGENT_CODEX_CMD="${VAMP_AGENT_CODEX_CMD:-codex}"
 AGENT_CODEX_FLAGS="${VAMP_AGENT_CODEX_FLAGS:-}"
 AGENT_CURSOR_CMD="${VAMP_AGENT_CURSOR_CMD:-cursor-agent}"
-AGENT_CURSOR_FLAGS="${VAMP_AGENT_CURSOR_FLAGS:---cli}"
+AGENT_CURSOR_FLAGS="${VAMP_AGENT_CURSOR_FLAGS:-}"
 
 # Initialize .vamp directory and state file
 init_vamp_dir() {
@@ -2659,8 +2659,12 @@ command_watcher() {
                     ;;
                 yazi)
                     if [ -n "$session_name" ]; then
-                        tmux display-popup -E -w 80% -h 80% -d "$project_dir" -t "${session_name}" "yazi" 2>/dev/null || true
-                        log_activity "$project_dir" "system" "yazi_open" ""
+                        if command -v yazi &>/dev/null; then
+                            tmux display-popup -E -w 80% -h 80% -d "$project_dir" -t "${session_name}" "yazi" 2>/dev/null || true
+                            log_activity "$project_dir" "system" "yazi_open" ""
+                        else
+                            log_activity "$project_dir" "system" "yazi_missing" "yazi not installed"
+                        fi
                     fi
                     ;;
             esac
@@ -2765,6 +2769,7 @@ start_session() {
     # Enable mouse support (scoped to this session only)
     tmux set-option -t "$SESSION_NAME" mouse on
     tmux set-option -t "$SESSION_NAME" focus-events on
+    tmux set-option -t "$SESSION_NAME" allow-passthrough on
 
     # Catppuccin Macchiato — match sidebar palette
     tmux set-option -t "$SESSION_NAME" status-right "vamp v${VAMP_VERSION} | %H:%M"
