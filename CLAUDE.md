@@ -78,7 +78,7 @@ bin/vamp (bash)                          sidebar/ (Rust/Ratatui)
 - Runs background command watcher that processes sidebar commands
 
 **sidebar/** - Rust/Ratatui sidebar application:
-- 6 tabs: players (agents), charts (git/files), beads (issues), setlist (activity), files (tree), metrics (system/claude)
+- 6 tabs: players (agents), charts (git/files), beads (issues), setlist (activity), rag (research), metrics (system/claude)
 - Catppuccin Macchiato theme
 - Reads `.vamp/state.json` for agent data (polls mtime every 500ms)
 - Writes `.vamp/commands.json` for agent control
@@ -92,7 +92,7 @@ bin/vamp (bash)                          sidebar/ (Rust/Ratatui)
 |      (main agent)         |   6 tabs:        |
 |                           |   players/charts |
 |                           |   beads/setlist  |
-|                           |   files/metrics  |
+|                           |   rag/metrics    |
 +---------------------------+------------------+
 Left: 75%                   Right: 25%
 ```
@@ -225,7 +225,7 @@ Multi-agent mode enables running multiple AI coding agents (Claude, Codex, Curso
 - **2:charts** - Git branches, remotes, worktrees, file changes with conflict detection
 - **3:beads** - Issue tracker (reads from beads via `bd list`)
 - **4:setlist** - Activity log of agent events
-- **5:files** - Project file tree with git status indicators
+- **5:rag** - RAG project status, document list, ingestion activity
 - **6:metrics** - System load, memory, Claude usage stats, agent health
 
 ### Workflow
@@ -258,6 +258,77 @@ vamp agent kill <id> --remove  # Kill and clean up agent
 | `val` | `vamp agent list` | List agents |
 | `vak` | `vamp agent kill` | Kill agent |
 | `vam` | `vamp agent merge --all` | Merge all |
+
+## RAG Integration
+
+Vamp integrates with [RAGFlow](https://github.com/infiniflow/ragflow) for retrieval-augmented generation, enabling persistent research memory across sessions. Documents, papers, and web content are chunked, embedded, and stored so Claude can query previously ingested material rather than re-reading full documents.
+
+### Setup
+
+```bash
+# First-time RAGFlow installation (Docker required)
+vamp rag setup
+
+# Initialize a RAG project for your current research
+vamp rag init myproject
+```
+
+`vamp rag setup` will:
+- Start RAGFlow via Docker Compose
+- Set up a Python venv and install the MCP server package
+- Print the MCP config to add to `.claude/settings.local.json`
+
+### Workflow
+
+**Starting a research session:**
+```bash
+vamp rag status         # Check active project and RAGFlow health
+vamp rag init <name>    # Create and activate a new research project
+vamp rag resume <name>  # Resume a previously suspended project
+```
+
+**During research:**
+- Claude auto-ingests papers and web content when RAG skills are enabled
+- Query via MCP tools (`rag_query`, `rag_query_document`)
+- Monitor ingestion in the sidebar **5:rag** tab
+
+**Ending a research session:**
+```bash
+vamp rag suspend        # Pause project (keeps dataset, frees focus)
+vamp rag freeze <name>  # Snapshot metadata and free RAGFlow resources
+vamp rag close          # Archive project, generate bibliography
+```
+
+### Command Reference
+
+| Command | Description |
+|---------|-------------|
+| `vamp rag setup` | First-time RAGFlow installation (Docker, venv, config) |
+| `vamp rag init <name>` | Initialize RAG project with dataset |
+| `vamp rag resume <name>` | Resume a suspended or frozen project |
+| `vamp rag suspend` | Suspend the active project |
+| `vamp rag freeze <name>` | Freeze project (snapshot metadata, free resources) |
+| `vamp rag thaw <name>` | Thaw a frozen project |
+| `vamp rag close` | Archive and generate bibliography |
+| `vamp rag delete <name>` | Delete project and dataset |
+| `vamp rag list` | List all RAG projects |
+| `vamp rag status` | Show active project and RAGFlow health |
+| `vamp rag up` | Start RAGFlow containers |
+| `vamp rag down` | Stop RAGFlow containers |
+| `vamp rag help` | Show all RAG commands |
+
+### Skills
+
+RAG skills in `rag/skills/` guide Claude's behavior automatically:
+- **rag-research-ingest** - Auto-ingests papers/web content after retrieval
+- **rag-query** - Queries RAG instead of re-reading ingested documents
+- **rag-manage** - Handles project lifecycle commands from natural language
+
+### Lifecycle
+
+```
+setup → init → [suspend/resume] → [freeze/thaw] → close → delete
+```
 
 ## Tmux Session Settings
 
