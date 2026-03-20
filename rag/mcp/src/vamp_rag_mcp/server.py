@@ -275,6 +275,10 @@ class VampRagServer:
         if err:
             return err
 
+        err = await self._require_healthy()
+        if err:
+            return err
+
         try:
             docs = await self._ragflow.list_documents(dataset_id=self._active_dataset_id)
         except RAGFlowError as e:
@@ -285,6 +289,10 @@ class VampRagServer:
     async def handle_rag_delete_document(self, document_id: str) -> Dict[str, Any]:
         """Delete a document."""
         err = self._require_active()
+        if err:
+            return err
+
+        err = await self._require_healthy()
         if err:
             return err
 
@@ -326,6 +334,10 @@ class VampRagServer:
 
         if not metadata:
             return {"error": "no_metadata", "message": "No metadata fields provided."}
+
+        err = await self._require_healthy()
+        if err:
+            return err
 
         try:
             await self._ragflow.update_document_metadata(
@@ -375,7 +387,7 @@ class VampRagServer:
             page = positions[0][0] if positions and positions[0] else None
 
             # Build citation info
-            bibtex_key = extract_bibtex_key(None, "", source)
+            bibtex_key = extract_bibtex_key("", "", source)
             formatted_cite = source
             if page:
                 formatted_cite = f"{source}, p. {page}"
@@ -440,6 +452,10 @@ class VampRagServer:
         if err:
             return err
 
+        err = await self._require_healthy()
+        if err:
+            return err
+
         # We need to search for the chunk across documents
         # First list documents, then try each one
         try:
@@ -480,11 +496,19 @@ class VampRagServer:
         if err:
             return err
 
+        err = await self._require_healthy()
+        if err:
+            return err
+
         return await self._generate_bibliography_data()
 
     async def handle_rag_citation(self, document_id: str) -> Dict[str, Any]:
         """Get formatted citation for one document."""
         err = self._require_active()
+        if err:
+            return err
+
+        err = await self._require_healthy()
         if err:
             return err
 
