@@ -166,6 +166,17 @@ echo -e "  ${GREEN}✓${NC} $BIN_DIR/vamp"
 cp "$SCRIPT_DIR/lib/vamp-utils.sh" "$LIB_DIR/vamp-utils.sh"
 echo -e "  ${GREEN}✓${NC} $LIB_DIR/vamp-utils.sh"
 
+# Copy RAG files
+mkdir -p "$LIB_DIR/rag/mcp"
+cp "$SCRIPT_DIR/rag/docker-compose.yml" "$LIB_DIR/rag/"
+cp "$SCRIPT_DIR/rag/.env" "$LIB_DIR/rag/"
+cp "$SCRIPT_DIR/rag/init.sql" "$LIB_DIR/rag/"
+cp "$SCRIPT_DIR/rag/service_conf.yaml.template" "$LIB_DIR/rag/"
+cp "$SCRIPT_DIR/rag/entrypoint.sh" "$LIB_DIR/rag/"
+cp "$SCRIPT_DIR/rag/mcp/pyproject.toml" "$LIB_DIR/rag/mcp/"
+cp -r "$SCRIPT_DIR/rag/mcp/src" "$LIB_DIR/rag/mcp/"
+echo -e "  ${GREEN}✓${NC} $LIB_DIR/rag/"
+
 # Build and install sidebar
 echo ""
 echo -e "${BLUE}Installing sidebar...${NC}"
