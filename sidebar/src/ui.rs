@@ -106,7 +106,7 @@ fn render_content(frame: &mut Frame, area: Rect, app: &mut App) {
         Tab::Charts => tabs::charts::render(frame, area, app),
         Tab::Beads => tabs::beads::render(frame, area, app),
         Tab::Setlist => tabs::setlist::render(frame, area, app),
-        Tab::Files => tabs::files::render(frame, area, app),
+        Tab::Rag => tabs::rag::render(frame, area, app),
         Tab::Metrics => tabs::metrics::render(frame, area, app),
     }
 }
@@ -164,9 +164,11 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &mut App) {
             let total = app.activity_log.len();
             format!(" {} events", total)
         }
-        Tab::Files => {
-            let (files, dirs) = tabs::files::count_entries(&app.tree_state.entries);
-            format!(" {} files  {} dirs  [Enter]toggle [y]azi", files, dirs)
+        Tab::Rag => {
+            let docs = tabs::rag::active_doc_count(app);
+            let projects = app.rag_state.projects.len();
+            let healthy = if app.rag_state.ragflow_healthy { "\u{25cf}" } else { "\u{25cb}" };
+            format!(" {} {} docs  {} projects  [R]init [r]esume [s]uspend", healthy, docs, projects)
         }
         Tab::Metrics => {
             let sys = &app.metrics_state.system;

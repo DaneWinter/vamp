@@ -3,7 +3,7 @@ use std::time::{Instant, SystemTime};
 
 use ratatui::layout::Rect;
 
-use crate::state::{ActivityEntry, Agent, BeadsState, FilesState, MetricsState, SidebarState, TreeState};
+use crate::state::{ActivityEntry, Agent, BeadsState, FilesState, MetricsState, RagState, SidebarState};
 
 pub const AGENT_TYPES: [&str; 3] = ["claude", "codex", "cursor"];
 
@@ -21,12 +21,12 @@ pub enum Tab {
     Charts,
     Beads,
     Setlist,
-    Files,
+    Rag,
     Metrics,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Players, Tab::Charts, Tab::Beads, Tab::Setlist, Tab::Files, Tab::Metrics];
+    pub const ALL: [Tab; 6] = [Tab::Players, Tab::Charts, Tab::Beads, Tab::Setlist, Tab::Rag, Tab::Metrics];
 
     pub fn label(&self) -> &'static str {
         match self {
@@ -34,7 +34,7 @@ impl Tab {
             Tab::Charts => "charts",
             Tab::Beads => "beads",
             Tab::Setlist => "setlist",
-            Tab::Files => "files",
+            Tab::Rag => "rag",
             Tab::Metrics => "metrics",
         }
     }
@@ -45,7 +45,7 @@ impl Tab {
             Tab::Charts => "chrt",
             Tab::Beads => "bead",
             Tab::Setlist => "set",
-            Tab::Files => "file",
+            Tab::Rag => "RAG",
             Tab::Metrics => "metr",
         }
     }
@@ -56,7 +56,7 @@ impl Tab {
             Tab::Charts => 1,
             Tab::Beads => 2,
             Tab::Setlist => 3,
-            Tab::Files => 4,
+            Tab::Rag => 4,
             Tab::Metrics => 5,
         }
     }
@@ -67,7 +67,7 @@ impl Tab {
             1 => Tab::Charts,
             2 => Tab::Beads,
             3 => Tab::Setlist,
-            4 => Tab::Files,
+            4 => Tab::Rag,
             5 => Tab::Metrics,
             _ => Tab::Players,
         }
@@ -89,9 +89,8 @@ pub struct App {
     pub files_state: FilesState,
     pub beads_state: BeadsState,
     pub activity_log: Vec<ActivityEntry>,
-    pub tree_state: TreeState,
+    pub rag_state: RagState,
     pub metrics_state: MetricsState,
-    pub collapsed_dirs: std::collections::HashSet<String>,
     pub selected_index: usize,
     pub beads_filter_active: bool,
     pub beads_status_filter: Option<String>,
@@ -103,7 +102,7 @@ pub struct App {
     files_mtime: Option<SystemTime>,
     beads_mtime: Option<SystemTime>,
     activity_mtime: Option<SystemTime>,
-    tree_mtime: Option<SystemTime>,
+    rag_mtime: Option<SystemTime>,
     metrics_mtime: Option<SystemTime>,
 }
 
@@ -116,9 +115,8 @@ impl App {
             files_state: FilesState::default(),
             beads_state: BeadsState::default(),
             activity_log: Vec::new(),
-            tree_state: TreeState::default(),
+            rag_state: RagState::default(),
             metrics_state: MetricsState::default(),
-            collapsed_dirs: std::collections::HashSet::new(),
             selected_index: 0,
             beads_filter_active: true,
             beads_status_filter: None,
@@ -129,7 +127,7 @@ impl App {
             files_mtime: None,
             beads_mtime: None,
             activity_mtime: None,
-            tree_mtime: None,
+            rag_mtime: None,
             metrics_mtime: None,
         }
     }
@@ -199,7 +197,7 @@ impl App {
         match self.active_tab {
             Tab::Charts => self.files_state.files.len().saturating_sub(1),
             Tab::Beads => self.filtered_beads_count().saturating_sub(1),
-            Tab::Files => self.visible_file_count().saturating_sub(1),
+            Tab::Rag => self.rag_document_count().saturating_sub(1),
             _ => usize::MAX, // Players handled separately; Setlist/Metrics have no selection
         }
     }
@@ -215,19 +213,11 @@ impl App {
             .count()
     }
 
-    fn visible_file_count(&self) -> usize {
-        self.tree_state.entries.iter()
-            .filter(|e| {
-                let parts: Vec<&str> = e.path.split('/').collect();
-                for i in 1..parts.len() {
-                    let ancestor = parts[..i].join("/");
-                    if self.collapsed_dirs.contains(&ancestor) {
-                        return false;
-                    }
-                }
-                true
-            })
-            .count()
+    fn rag_document_count(&self) -> usize {
+        self.rag_state.active_project
+            .as_ref()
+            .map(|p| p.documents.len())
+            .unwrap_or(0)
     }
 
     /// Clamp selected_index to valid range after data changes
@@ -350,13 +340,13 @@ impl App {
                 }
             }
 
-            // tree.json
-            let tree_path = vamp_dir.join("tree.json");
-            if let Some(new_mtime) = check_mtime(&tree_path, &self.tree_mtime) {
-                self.tree_mtime = Some(new_mtime);
-                if let Ok(contents) = std::fs::read_to_string(&tree_path) {
+            // rag.json
+            let rag_path = vamp_dir.join("rag.json");
+            if let Some(new_mtime) = check_mtime(&rag_path, &self.rag_mtime) {
+                self.rag_mtime = Some(new_mtime);
+                if let Ok(contents) = std::fs::read_to_string(&rag_path) {
                     if let Ok(state) = serde_json::from_str(&contents) {
-                        self.tree_state = state;
+                        self.rag_state = state;
                     }
                 }
             }
@@ -481,16 +471,16 @@ mod tests {
         assert_eq!(Tab::Players.next(), Tab::Charts);
         assert_eq!(Tab::Charts.next(), Tab::Beads);
         assert_eq!(Tab::Beads.next(), Tab::Setlist);
-        assert_eq!(Tab::Setlist.next(), Tab::Files);
-        assert_eq!(Tab::Files.next(), Tab::Metrics);
+        assert_eq!(Tab::Setlist.next(), Tab::Rag);
+        assert_eq!(Tab::Rag.next(), Tab::Metrics);
         assert_eq!(Tab::Metrics.next(), Tab::Players);
     }
 
     #[test]
     fn tab_prev_cycles() {
         assert_eq!(Tab::Players.prev(), Tab::Metrics);
-        assert_eq!(Tab::Metrics.prev(), Tab::Files);
-        assert_eq!(Tab::Files.prev(), Tab::Setlist);
+        assert_eq!(Tab::Metrics.prev(), Tab::Rag);
+        assert_eq!(Tab::Rag.prev(), Tab::Setlist);
         assert_eq!(Tab::Setlist.prev(), Tab::Beads);
         assert_eq!(Tab::Beads.prev(), Tab::Charts);
         assert_eq!(Tab::Charts.prev(), Tab::Players);
@@ -502,7 +492,7 @@ mod tests {
         assert_eq!(Tab::from_index(1), Tab::Charts);
         assert_eq!(Tab::from_index(2), Tab::Beads);
         assert_eq!(Tab::from_index(3), Tab::Setlist);
-        assert_eq!(Tab::from_index(4), Tab::Files);
+        assert_eq!(Tab::from_index(4), Tab::Rag);
         assert_eq!(Tab::from_index(5), Tab::Metrics);
         // Out of bounds wraps to Players
         assert_eq!(Tab::from_index(99), Tab::Players);
@@ -521,7 +511,7 @@ mod tests {
         assert_eq!(Tab::Charts.label(), "charts");
         assert_eq!(Tab::Beads.label(), "beads");
         assert_eq!(Tab::Setlist.label(), "setlist");
-        assert_eq!(Tab::Files.label(), "files");
+        assert_eq!(Tab::Rag.label(), "rag");
         assert_eq!(Tab::Metrics.label(), "metrics");
     }
 
@@ -692,7 +682,7 @@ mod tests {
         app.next_tab();
         assert_eq!(app.active_tab, Tab::Setlist);
         app.next_tab();
-        assert_eq!(app.active_tab, Tab::Files);
+        assert_eq!(app.active_tab, Tab::Rag);
         app.next_tab();
         assert_eq!(app.active_tab, Tab::Metrics);
         app.next_tab();
@@ -705,7 +695,7 @@ mod tests {
         app.prev_tab();
         assert_eq!(app.active_tab, Tab::Metrics);
         app.prev_tab();
-        assert_eq!(app.active_tab, Tab::Files);
+        assert_eq!(app.active_tab, Tab::Rag);
         app.prev_tab();
         assert_eq!(app.active_tab, Tab::Setlist);
         app.prev_tab();

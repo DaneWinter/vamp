@@ -40,7 +40,7 @@ fn main() -> io::Result<()> {
         app.files_state = files;
         app.beads_state = beads;
         app.activity_log = activity;
-        app.tree_state = tree;
+        app.rag_state = tree;
         app.metrics_state = metrics;
         app.snap_to_first_agent();
     }
@@ -200,7 +200,7 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App,
                         KeyCode::Char('2') => app.select_tab(Tab::Charts),
                         KeyCode::Char('3') => app.select_tab(Tab::Beads),
                         KeyCode::Char('4') => app.select_tab(Tab::Setlist),
-                        KeyCode::Char('5') => app.select_tab(Tab::Files),
+                        KeyCode::Char('5') => app.select_tab(Tab::Rag),
                         KeyCode::Char('6') => app.select_tab(Tab::Metrics),
 
                         // List navigation
@@ -255,21 +255,17 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, app: &mut App,
                         KeyCode::Char('l') if app.active_tab == Tab::Beads => {
                             app.cycle_beads_type_filter();
                         }
-                        KeyCode::Enter if app.active_tab == Tab::Files => {
-                            if let Some((path, is_dir)) = tabs::files::get_visible_entry_path(
-                                &app.tree_state.entries,
-                                &app.collapsed_dirs,
-                                app.selected_index,
-                            ) {
-                                if is_dir {
-                                    if app.collapsed_dirs.contains(&path) {
-                                        app.collapsed_dirs.remove(&path);
-                                    } else {
-                                        app.collapsed_dirs.insert(path);
-                                    }
-                                }
-                            }
+                        // RAG tab controls
+                        KeyCode::Char('R') if app.active_tab == Tab::Rag => {
+                            send_cmd(app, commands::Command::rag_init());
                         }
+                        KeyCode::Char('r') if app.active_tab == Tab::Rag => {
+                            send_cmd(app, commands::Command::rag_resume());
+                        }
+                        KeyCode::Char('s') if app.active_tab == Tab::Rag => {
+                            send_cmd(app, commands::Command::rag_suspend());
+                        }
+
                         KeyCode::Enter if app.active_tab == Tab::Beads => {
                             app.dialog = Some(Dialog::BeadDetail { issue_index: app.selected_index, scroll: 0 });
                         }

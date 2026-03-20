@@ -186,22 +186,73 @@ impl BeadIssue {
     }
 }
 
-// Files tab data — project file tree
+// RAG tab data — RAGFlow knowledge base state
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct TreeState {
+pub struct RagState {
     #[serde(default)]
-    pub entries: Vec<TreeEntry>,
+    pub schema_version: u32,
+    #[serde(default)]
+    pub active_project: Option<RagActiveProject>,
+    #[serde(default)]
+    pub projects: Vec<RagProject>,
+    #[serde(default)]
+    pub ragflow_healthy: bool,
     #[serde(default)]
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TreeEntry {
-    pub path: String,
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RagActiveProject {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub dataset_id: String,
     #[serde(default)]
     pub status: String,
     #[serde(default)]
-    pub is_dir: bool,
+    pub doc_count: u32,
+    #[serde(default)]
+    pub size_mb: u32,
+    #[serde(default)]
+    pub documents: Vec<RagDocument>,
+    #[serde(default)]
+    pub recent_queries: Vec<RagQuery>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RagProject {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub doc_count: u32,
+    #[serde(default)]
+    pub size_mb: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RagDocument {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub pages: u32,
+    #[serde(default)]
+    pub chunks: u32,
+    #[serde(default)]
+    pub ingested_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct RagQuery {
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub results: u32,
+    #[serde(default)]
+    pub timestamp: String,
 }
 
 // Metrics tab data — system and Claude usage
@@ -289,7 +340,7 @@ pub struct ActivityEntry {
 }
 
 /// Build demo fixture data for --demo mode
-pub fn demo_state() -> (SidebarState, FilesState, BeadsState, Vec<ActivityEntry>, TreeState, MetricsState) {
+pub fn demo_state() -> (SidebarState, FilesState, BeadsState, Vec<ActivityEntry>, RagState, MetricsState) {
     let state = SidebarState {
         version: "2.0.0".to_string(),
         project: Project {
@@ -515,22 +566,49 @@ pub fn demo_state() -> (SidebarState, FilesState, BeadsState, Vec<ActivityEntry>
         },
     ];
 
-    let tree_state = TreeState {
-        entries: vec![
-            TreeEntry { path: "src".to_string(), status: String::new(), is_dir: true },
-            TreeEntry { path: "src/api".to_string(), status: String::new(), is_dir: true },
-            TreeEntry { path: "src/api/routes.rs".to_string(), status: "A".to_string(), is_dir: false },
-            TreeEntry { path: "src/api/handlers.rs".to_string(), status: String::new(), is_dir: false },
-            TreeEntry { path: "src/auth.rs".to_string(), status: "M".to_string(), is_dir: false },
-            TreeEntry { path: "src/main.rs".to_string(), status: String::new(), is_dir: false },
-            TreeEntry { path: "src/db.rs".to_string(), status: "M".to_string(), is_dir: false },
-            TreeEntry { path: "tests".to_string(), status: String::new(), is_dir: true },
-            TreeEntry { path: "tests/api_test.rs".to_string(), status: "A".to_string(), is_dir: false },
-            TreeEntry { path: "tests/auth_test.rs".to_string(), status: String::new(), is_dir: false },
-            TreeEntry { path: "Cargo.toml".to_string(), status: "M".to_string(), is_dir: false },
-            TreeEntry { path: "README.md".to_string(), status: String::new(), is_dir: false },
-            TreeEntry { path: ".gitignore".to_string(), status: String::new(), is_dir: false },
+    let rag_state = RagState {
+        schema_version: 1,
+        active_project: Some(RagActiveProject {
+            name: "protein-folding".to_string(),
+            dataset_id: "ds-001".to_string(),
+            status: "active".to_string(),
+            doc_count: 47,
+            size_mb: 312,
+            documents: vec![
+                RagDocument {
+                    name: "smith2025-protein.pdf".to_string(),
+                    status: "parsed".to_string(),
+                    pages: 24,
+                    chunks: 156,
+                    ingested_at: "2025-01-15T09:00:00Z".to_string(),
+                },
+                RagDocument {
+                    name: "wang2026-review.pdf".to_string(),
+                    status: "parsing".to_string(),
+                    pages: 18,
+                    chunks: 0,
+                    ingested_at: "2025-01-15T10:30:00Z".to_string(),
+                },
+            ],
+            recent_queries: vec![
+                RagQuery {
+                    query: "folding rates".to_string(),
+                    results: 3,
+                    timestamp: "2025-01-15T10:45:00Z".to_string(),
+                },
+                RagQuery {
+                    query: "binding affinity".to_string(),
+                    results: 7,
+                    timestamp: "2025-01-15T11:00:00Z".to_string(),
+                },
+            ],
+        }),
+        projects: vec![
+            RagProject { name: "protein-folding".to_string(), status: "active".to_string(), doc_count: 47, size_mb: 312 },
+            RagProject { name: "drug-discovery".to_string(), status: "suspended".to_string(), doc_count: 23, size_mb: 156 },
+            RagProject { name: "climate-models".to_string(), status: "frozen".to_string(), doc_count: 12, size_mb: 89 },
         ],
+        ragflow_healthy: true,
         updated_at: "2025-01-15T11:05:00Z".to_string(),
     };
 
@@ -586,7 +664,7 @@ pub fn demo_state() -> (SidebarState, FilesState, BeadsState, Vec<ActivityEntry>
         updated_at: "2025-01-15T11:05:00Z".to_string(),
     };
 
-    (state, files_state, beads_state, activity, tree_state, metrics_state)
+    (state, files_state, beads_state, activity, rag_state, metrics_state)
 }
 
 #[cfg(test)]
@@ -815,7 +893,7 @@ mod tests {
 
     #[test]
     fn demo_state_produces_valid_data() {
-        let (state, files, beads, activity, tree, metrics) = demo_state();
+        let (state, files, beads, activity, rag, metrics) = demo_state();
         assert_eq!(state.agents.len(), 3);
         assert_eq!(state.agents[0].agent_type, "claude");
         assert_eq!(state.agents[1].agent_type, "codex");
@@ -824,8 +902,8 @@ mod tests {
         assert!(files.files[0].conflict);
         assert_eq!(beads.issues.len(), 3);
         assert_eq!(activity.len(), 3);
-        assert!(!tree.entries.is_empty());
-        assert!(tree.entries.iter().any(|e| e.is_dir));
+        assert!(rag.active_project.is_some());
+        assert!(!rag.projects.is_empty());
         assert!(!metrics.claude.models.is_empty());
         assert_eq!(metrics.agents.len(), 3);
 

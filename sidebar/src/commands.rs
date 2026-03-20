@@ -84,6 +84,33 @@ impl Command {
             name: None,
         }
     }
+
+    pub fn rag_init() -> Self {
+        Self {
+            action: "rag_init".to_string(),
+            id: None,
+            agent_type: None,
+            name: None,
+        }
+    }
+
+    pub fn rag_resume() -> Self {
+        Self {
+            action: "rag_resume".to_string(),
+            id: None,
+            agent_type: None,
+            name: None,
+        }
+    }
+
+    pub fn rag_suspend() -> Self {
+        Self {
+            action: "rag_suspend".to_string(),
+            id: None,
+            agent_type: None,
+            name: None,
+        }
+    }
 }
 
 /// Append a command to the commands file using atomic write
