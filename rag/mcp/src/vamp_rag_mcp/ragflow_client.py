@@ -93,6 +93,14 @@ class RAGFlowClient:
         except httpx.TransportError:
             return False
 
+    async def is_healthy(self) -> bool:
+        """Return True if RAGFlow is reachable, False otherwise.
+
+        Boolean alias for :meth:`health_check`.  Never raises — returns
+        ``False`` for any connectivity problem.
+        """
+        return await self.health_check()
+
     # ------------------------------------------------------------------
     # Dataset CRUD
     # ------------------------------------------------------------------
@@ -145,6 +153,21 @@ class RAGFlowClient:
             resp.raise_for_status()
         return _check(resp.json()) or []
 
+    async def get_dataset(self, dataset_id: str) -> dict[str, Any]:
+        """Retrieve a single dataset by ID.
+
+        GET /api/v1/datasets?id={dataset_id}
+
+        Returns the dataset dict, or raises :class:`RAGFlowError` if not found.
+        """
+        async with self._client() as c:
+            resp = await c.get(self._url("datasets"), params={"id": dataset_id})
+            resp.raise_for_status()
+        datasets = _check(resp.json()) or []
+        if not datasets:
+            raise RAGFlowError(code=1001, message=f"Dataset not found: {dataset_id}")
+        return datasets[0]
+
     async def delete_datasets(self, ids: list[str]) -> None:
         """Delete datasets by ID list.
 
@@ -155,6 +178,13 @@ class RAGFlowClient:
             resp = await c.request("DELETE", self._url("datasets"), json=payload)
             resp.raise_for_status()
         _check(resp.json())
+
+    async def delete_dataset(self, dataset_id: str) -> None:
+        """Delete a single dataset by ID.
+
+        Convenience alias for :meth:`delete_datasets` with a single ID.
+        """
+        await self.delete_datasets(ids=[dataset_id])
 
     # ------------------------------------------------------------------
     # Document operations
@@ -248,6 +278,13 @@ class RAGFlowClient:
             )
             resp.raise_for_status()
         _check(resp.json())
+
+    async def delete_document(self, dataset_id: str, doc_id: str) -> None:
+        """Delete a single document by ID.
+
+        Convenience alias for :meth:`delete_documents` with a single document ID.
+        """
+        await self.delete_documents(dataset_id=dataset_id, ids=[doc_id])
 
     async def update_document_metadata(
         self,

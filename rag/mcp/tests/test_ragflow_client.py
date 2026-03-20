@@ -61,6 +61,28 @@ async def test_health_check_api_error_still_reachable(client):
     assert result is True
 
 
+@respx.mock
+@pytest.mark.asyncio
+async def test_is_healthy_returns_true_when_reachable(client):
+    """is_healthy returns True when RAGFlow is reachable."""
+    respx.get(f"{BASE_URL}/api/v1/datasets").mock(
+        return_value=httpx.Response(200, json={"code": 0, "data": []})
+    )
+    result = await client.is_healthy()
+    assert result is True
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_is_healthy_returns_false_when_unreachable(client):
+    """is_healthy returns False when RAGFlow is not reachable."""
+    respx.get(f"{BASE_URL}/api/v1/datasets").mock(
+        side_effect=httpx.ConnectError("Connection refused")
+    )
+    result = await client.is_healthy()
+    assert result is False
+
+
 # ---------------------------------------------------------------------------
 # Dataset CRUD
 # ---------------------------------------------------------------------------
@@ -146,6 +168,36 @@ async def test_list_datasets_filtered_by_name(client):
 
 @respx.mock
 @pytest.mark.asyncio
+async def test_get_dataset(client):
+    """Retrieves a single dataset by ID using the list endpoint with an id filter."""
+    route = respx.get(f"{BASE_URL}/api/v1/datasets").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": [{"id": "ds-abc123", "name": "papers", "chunk_count": 10}],
+            },
+        )
+    )
+    ds = await client.get_dataset("ds-abc123")
+    assert ds["id"] == "ds-abc123"
+    assert ds["name"] == "papers"
+    assert "id=ds-abc123" in str(route.calls[0].request.url)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_get_dataset_not_found(client):
+    """Raises RAGFlowError when the dataset is not found (empty list returned)."""
+    respx.get(f"{BASE_URL}/api/v1/datasets").mock(
+        return_value=httpx.Response(200, json={"code": 0, "data": []})
+    )
+    with pytest.raises(RAGFlowError, match="Dataset not found"):
+        await client.get_dataset("ds-nonexistent")
+
+
+@respx.mock
+@pytest.mark.asyncio
 async def test_delete_datasets(client):
     """Deletes datasets by ID list."""
     respx.request("DELETE", f"{BASE_URL}/api/v1/datasets").mock(
@@ -163,6 +215,19 @@ async def test_delete_datasets_api_error(client):
     )
     with pytest.raises(RAGFlowError, match="Dataset not found"):
         await client.delete_datasets(ids=["ds-nonexistent"])
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_delete_dataset_single(client):
+    """delete_dataset wraps delete_datasets with a single ID."""
+    route = respx.request("DELETE", f"{BASE_URL}/api/v1/datasets").mock(
+        return_value=httpx.Response(200, json={"code": 0})
+    )
+    await client.delete_dataset("ds-abc123")
+    import json
+    body = json.loads(route.calls[0].request.content)
+    assert body["ids"] == ["ds-abc123"]
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +352,20 @@ async def test_delete_documents(client):
         return_value=httpx.Response(200, json={"code": 0})
     )
     await client.delete_documents(dataset_id=dataset_id, ids=["doc-xyz789"])
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_delete_document_single(client):
+    """delete_document wraps delete_documents with a single document ID."""
+    dataset_id = "ds-abc123"
+    route = respx.request(
+        "DELETE", f"{BASE_URL}/api/v1/datasets/{dataset_id}/documents"
+    ).mock(return_value=httpx.Response(200, json={"code": 0}))
+    await client.delete_document(dataset_id=dataset_id, doc_id="doc-xyz789")
+    import json
+    body = json.loads(route.calls[0].request.content)
+    assert body["ids"] == ["doc-xyz789"]
 
 
 @respx.mock
