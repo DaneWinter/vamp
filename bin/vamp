@@ -328,6 +328,12 @@ ${YELLOW}MULTI-AGENT MODE:${NC}
     vamp agent kill <id>   Kill an agent
     vamp agent merge       Merge agent branches to main
 
+${YELLOW}RAG MODE:${NC}
+    vamp rag setup         Set up RAGFlow (Docker, config)
+    vamp rag init <name>   Initialize RAG project
+    vamp rag status        Show active project and health
+    vamp rag help          Show all RAG commands
+
 ${YELLOW}EXAMPLES:${NC}
     vamp                   Start in current directory
     vamp ~/Projects/app    Start in specific directory
@@ -2568,6 +2574,11 @@ command_watcher() {
             (update_tree_data "$project_dir") 2>/dev/null || true
         fi
 
+        # Update RAG data every 10 seconds (staggered)
+        if (( tick % 10 == 7 )); then
+            (update_rag_data "$project_dir") 2>/dev/null || true
+        fi
+
         # Update metrics data every 5 seconds (staggered)
         if (( tick % 5 == 2 )); then
             (update_metrics_data "$project_dir") 2>/dev/null || true
@@ -2601,7 +2612,7 @@ command_watcher() {
 
             # Validate action is a known command
             case "$action" in
-                create|kill|focus|pause|restart|rename|merge|yazi) ;;
+                create|kill|focus|pause|restart|rename|merge|yazi|rag_init|rag_resume|rag_suspend) ;;
                 *) log_debug "command_watcher: unknown action '$action', skipping"; continue ;;
             esac
 
@@ -2667,6 +2678,22 @@ command_watcher() {
                         fi
                     fi
                     ;;
+                rag_init)
+                    if [ -n "$cmd_name" ]; then
+                        (cd "$project_dir" && rag_init "$cmd_name") 2>/dev/null
+                        log_activity "$project_dir" "rag" "init" "RAG project '$cmd_name' initialized"
+                    fi
+                    ;;
+                rag_resume)
+                    if [ -n "$cmd_name" ]; then
+                        (cd "$project_dir" && rag_resume "$cmd_name") 2>/dev/null
+                        log_activity "$project_dir" "rag" "resume" "RAG project '$cmd_name' resumed"
+                    fi
+                    ;;
+                rag_suspend)
+                    (cd "$project_dir" && rag_suspend) 2>/dev/null
+                    log_activity "$project_dir" "rag" "suspend" "RAG project suspended"
+                    ;;
             esac
         done <<< "$parsed"
     done
@@ -2687,6 +2714,682 @@ ${YELLOW}USAGE:${NC}
     vamp agent restart <id>        Restart agent
 
 EOF
+}
+
+
+# ============================================
+# RAG (RAGFlow) subcommands
+# ============================================
+
+RAG_CONFIG_DIR="$HOME/.config/vamp/ragflow"
+RAG_COMPOSE_FILE="$RAG_CONFIG_DIR/docker-compose.yml"
+RAG_REGISTRY="$RAG_CONFIG_DIR/projects.json"
+RAG_ENV_FILE="$RAG_CONFIG_DIR/.env"
+RAGFLOW_URL="http://localhost:9380"
+MCP_VENV="$HOME/.local/share/vamp/vamp-rag-mcp/.venv"
+
+# Helper: get RAGFlow API key from env file
+rag_get_api_key() {
+    grep '^RAGFLOW_API_KEY=' "$RAG_ENV_FILE" 2>/dev/null | cut -d'=' -f2-
+}
+
+# Helper: find rag resource files (installed or dev repo)
+rag_find_resources() {
+    local lib_rag="$HOME/.local/share/vamp/rag"
+    # Check installed location first
+    if [ -d "$lib_rag" ]; then
+        echo "$lib_rag"
+        return 0
+    fi
+    # Fallback: look for repo rag/ directory relative to this script
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local repo_rag="$(dirname "$script_dir")/rag"
+    if [ -d "$repo_rag" ]; then
+        echo "$repo_rag"
+        return 0
+    fi
+    echo ""
+    return 1
+}
+
+rag_setup() {
+    echo -e "${CYAN}Setting up RAGFlow...${NC}"
+
+    # 1. Check Docker
+    if ! command -v docker &>/dev/null; then
+        echo -e "${RED}Docker not found. Install Docker first: https://docs.docker.com/get-docker/${NC}"
+        return 1
+    fi
+    if ! docker info &>/dev/null 2>&1; then
+        echo -e "${RED}Docker daemon is not running. Start Docker and try again.${NC}"
+        return 1
+    fi
+
+    # 2. Find resource files
+    local rag_resources
+    rag_resources=$(rag_find_resources)
+    if [ -z "$rag_resources" ]; then
+        echo -e "${RED}RAG resource files not found. Re-run install.sh or check \$HOME/.local/share/vamp/rag/${NC}"
+        return 1
+    fi
+
+    # 3. Create config dir and copy files
+    mkdir -p "$RAG_CONFIG_DIR"
+    for f in docker-compose.yml .env init.sql service_conf.yaml.template entrypoint.sh; do
+        if [ -f "$rag_resources/$f" ]; then
+            cp "$rag_resources/$f" "$RAG_CONFIG_DIR/$f"
+        fi
+    done
+    echo -e "${GREEN}  Config files copied to $RAG_CONFIG_DIR${NC}"
+
+    # 4. Pull images
+    echo -e "${DIM}  Pulling Docker images (this may take a while)...${NC}"
+    docker compose --profile cpu -f "$RAG_COMPOSE_FILE" pull || {
+        echo -e "${RED}Failed to pull Docker images.${NC}"
+        return 1
+    }
+
+    # 5. Start containers
+    echo -e "${DIM}  Starting RAGFlow containers...${NC}"
+    docker compose --profile cpu -f "$RAG_COMPOSE_FILE" up -d || {
+        echo -e "${RED}Failed to start RAGFlow containers.${NC}"
+        return 1
+    }
+
+    # 6. Wait for health
+    echo -e "${DIM}  Waiting for RAGFlow to become healthy (up to 120s)...${NC}"
+    local waited=0
+    while [ $waited -lt 120 ]; do
+        if curl -sf "$RAGFLOW_URL/api/v1/datasets" >/dev/null 2>&1; then
+            echo -e "${GREEN}  RAGFlow is healthy!${NC}"
+            break
+        fi
+        sleep 2
+        ((waited += 2)) || true
+    done
+    if [ $waited -ge 120 ]; then
+        echo -e "${YELLOW}  RAGFlow did not become healthy within 120s. It may still be starting.${NC}"
+        echo -e "${YELLOW}  Check: curl -sf $RAGFLOW_URL/api/v1/datasets${NC}"
+    fi
+
+    # 7. Get/set API key
+    local api_key
+    api_key=$(rag_get_api_key)
+    if [ -z "$api_key" ]; then
+        # Try to get API key from RAGFlow default admin
+        local login_resp
+        login_resp=$(curl -sf -X POST "$RAGFLOW_URL/api/v1/user/login" \
+            -H "Content-Type: application/json" \
+            -d '{"email":"admin@ragflow.io","password":"admin"}' 2>/dev/null || echo "")
+        if [ -n "$login_resp" ]; then
+            local token
+            token=$(echo "$login_resp" | jq -r '.data.token // empty' 2>/dev/null)
+            if [ -n "$token" ]; then
+                # Use token to create an API key
+                local key_resp
+                key_resp=$(curl -sf -X POST "$RAGFLOW_URL/api/v1/user/api_key" \
+                    -H "Authorization: Bearer $token" 2>/dev/null || echo "")
+                api_key=$(echo "$key_resp" | jq -r '.data.api_key // empty' 2>/dev/null)
+            fi
+        fi
+        if [ -z "$api_key" ]; then
+            echo -e "${YELLOW}  Could not auto-generate API key.${NC}"
+            echo -e "${YELLOW}  Please log in to RAGFlow at $RAGFLOW_URL, create an API key,${NC}"
+            echo -e "${YELLOW}  and add it to $RAG_ENV_FILE as:${NC}"
+            echo -e "${YELLOW}    RAGFLOW_API_KEY=your-key-here${NC}"
+        fi
+    fi
+
+    # 8. Write API key to env file
+    if [ -n "$api_key" ]; then
+        echo "RAGFLOW_API_KEY=$api_key" > "$RAG_ENV_FILE"
+        chmod 600 "$RAG_ENV_FILE"
+        echo -e "${GREEN}  API key saved to $RAG_ENV_FILE${NC}"
+    fi
+
+    # 9. Set up Python venv for MCP
+    local mcp_src
+    mcp_src="$rag_resources/mcp"
+    if [ -d "$mcp_src" ]; then
+        echo -e "${DIM}  Setting up Python venv for RAG MCP...${NC}"
+        python3 -m venv "$MCP_VENV" 2>/dev/null || {
+            echo -e "${YELLOW}  Warning: Failed to create Python venv. MCP features may not work.${NC}"
+        }
+        if [ -f "$MCP_VENV/bin/pip" ]; then
+            "$MCP_VENV/bin/pip" install -e "$mcp_src" 2>/dev/null || {
+                echo -e "${YELLOW}  Warning: Failed to install MCP package.${NC}"
+            }
+            echo -e "${GREEN}  MCP venv ready at $MCP_VENV${NC}"
+        fi
+    else
+        echo -e "${DIM}  MCP source not found at $mcp_src, skipping venv setup.${NC}"
+    fi
+
+    # 10. Initialize projects.json
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo '{"schema_version":1,"projects":[]}' > "$RAG_REGISTRY"
+        echo -e "${GREEN}  Projects registry initialized.${NC}"
+    fi
+
+    # 11. Print MCP config (DO NOT auto-modify settings)
+    echo ""
+    echo -e "${YELLOW}To enable RAG MCP, add to your .claude/settings.local.json:${NC}"
+    echo ""
+    echo '  "mcpServers": {'
+    echo '    "vamp-rag": {'
+    echo "      \"command\": \"$MCP_VENV/bin/python\","
+    echo '      "args": ["-m", "vamp_rag_mcp"]'
+    echo '    }'
+    echo '  }'
+    echo ""
+
+    # 12. Success
+    echo -e "${GREEN}RAGFlow setup complete!${NC}"
+    echo -e "${DIM}  Manage with: vamp rag up / vamp rag down / vamp rag status${NC}"
+}
+
+rag_init() {
+    local name="${1:-}"
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp rag init <project-name>${NC}"
+        return 1
+    fi
+
+    # Validate name
+    if [[ ! "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]]; then
+        echo -e "${RED}Invalid project name. Use alphanumeric, hyphens, underscores (1-64 chars, start with alnum).${NC}"
+        return 1
+    fi
+
+    # Check API key
+    local api_key
+    api_key=$(rag_get_api_key)
+    if [ -z "$api_key" ]; then
+        echo -e "${RED}No API key found. Run: vamp rag setup${NC}"
+        return 1
+    fi
+
+    # Check RAGFlow health
+    if ! curl -sf "$RAGFLOW_URL/api/v1/datasets" -H "Authorization: Bearer $api_key" >/dev/null 2>&1; then
+        echo -e "${RED}RAGFlow is not reachable. Run: vamp rag up${NC}"
+        return 1
+    fi
+
+    # Create dataset
+    local dataset_name="vamp-${name}"
+    local resp
+    resp=$(curl -sf -X POST "$RAGFLOW_URL/api/v1/datasets" \
+        -H "Authorization: Bearer $api_key" \
+        -H "Content-Type: application/json" \
+        -d "{\"name\":\"$dataset_name\"}" 2>/dev/null)
+
+    if [ -z "$resp" ]; then
+        echo -e "${RED}Failed to create dataset in RAGFlow.${NC}"
+        return 1
+    fi
+
+    local dataset_id
+    dataset_id=$(echo "$resp" | jq -r '.data.id // .data.dataset_id // empty' 2>/dev/null)
+    if [ -z "$dataset_id" ]; then
+        local err_msg
+        err_msg=$(echo "$resp" | jq -r '.message // .error // "unknown error"' 2>/dev/null)
+        echo -e "${RED}Failed to create dataset: $err_msg${NC}"
+        return 1
+    fi
+
+    # Add to projects.json
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo '{"schema_version":1,"projects":[]}' > "$RAG_REGISTRY"
+    fi
+
+    local now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    local tmp="$RAG_REGISTRY.tmp"
+    jq --arg name "$name" --arg did "$dataset_id" --arg now "$now" \
+        '.projects += [{"name": $name, "dataset_id": $did, "status": "active", "doc_count": 0, "size_mb": 0, "created_at": $now, "updated_at": $now}]' \
+        "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+
+    # Write .vamp/rag-active marker
+    mkdir -p "$VAMP_DIR"
+    echo "{\"name\":\"$name\",\"dataset_id\":\"$dataset_id\"}" > "$VAMP_DIR/rag-active"
+
+    echo -e "${GREEN}RAG project '$name' initialized (dataset: $dataset_id).${NC}"
+    echo -e "${DIM}  Dataset name in RAGFlow: $dataset_name${NC}"
+}
+
+rag_resume() {
+    local name="${1:-}"
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp rag resume <project-name>${NC}"
+        return 1
+    fi
+
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo -e "${RED}No RAG projects found. Run: vamp rag init <name>${NC}"
+        return 1
+    fi
+
+    # Look up project
+    local project
+    project=$(jq --arg n "$name" '.projects[] | select(.name == $n)' "$RAG_REGISTRY" 2>/dev/null)
+    if [ -z "$project" ] || [ "$project" = "null" ]; then
+        echo -e "${RED}Project '$name' not found in registry.${NC}"
+        return 1
+    fi
+
+    local dataset_id
+    dataset_id=$(echo "$project" | jq -r '.dataset_id' 2>/dev/null)
+
+    # Verify dataset exists in RAGFlow
+    local api_key
+    api_key=$(rag_get_api_key)
+    if [ -n "$api_key" ]; then
+        if ! curl -sf "$RAGFLOW_URL/api/v1/datasets/$dataset_id" -H "Authorization: Bearer $api_key" >/dev/null 2>&1; then
+            echo -e "${YELLOW}Warning: Could not verify dataset in RAGFlow. It may have been deleted.${NC}"
+        fi
+    fi
+
+    # Update status to active
+    local tmp="$RAG_REGISTRY.tmp"
+    jq --arg n "$name" \
+        '(.projects[] | select(.name == $n)).status = "active"' \
+        "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+
+    # Write .vamp/rag-active marker
+    mkdir -p "$VAMP_DIR"
+    echo "{\"name\":\"$name\",\"dataset_id\":\"$dataset_id\"}" > "$VAMP_DIR/rag-active"
+
+    echo -e "${GREEN}RAG project '$name' resumed.${NC}"
+}
+
+rag_suspend() {
+    local rag_active="$VAMP_DIR/rag-active"
+    if [ ! -f "$rag_active" ]; then
+        echo -e "${RED}No active RAG project in this session.${NC}"
+        return 1
+    fi
+
+    local name
+    name=$(jq -r '.name' "$rag_active" 2>/dev/null)
+    if [ -z "$name" ] || [ "$name" = "null" ]; then
+        echo -e "${RED}Could not read active project name.${NC}"
+        return 1
+    fi
+
+    # Update status in registry
+    if [ -f "$RAG_REGISTRY" ]; then
+        local tmp="$RAG_REGISTRY.tmp"
+        jq --arg n "$name" \
+            '(.projects[] | select(.name == $n)).status = "suspended"' \
+            "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+    fi
+
+    rm -f "$rag_active"
+    echo -e "${GREEN}RAG project '$name' suspended.${NC}"
+}
+
+rag_freeze() {
+    local name="${1:-}"
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp rag freeze <project-name>${NC}"
+        return 1
+    fi
+
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo -e "${RED}No RAG projects found.${NC}"
+        return 1
+    fi
+
+    # Check project exists
+    local project
+    project=$(jq --arg n "$name" '.projects[] | select(.name == $n)' "$RAG_REGISTRY" 2>/dev/null)
+    if [ -z "$project" ] || [ "$project" = "null" ]; then
+        echo -e "${RED}Project '$name' not found.${NC}"
+        return 1
+    fi
+
+    # Update status to frozen
+    local tmp="$RAG_REGISTRY.tmp"
+    jq --arg n "$name" \
+        '(.projects[] | select(.name == $n)).status = "frozen"' \
+        "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+
+    # Create frozen directory with manifest
+    local frozen_dir="$RAG_CONFIG_DIR/frozen/$name"
+    mkdir -p "$frozen_dir"
+    local now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    echo "$project" | jq --arg now "$now" '. + {frozen_at: $now}' > "$frozen_dir/manifest.json"
+
+    echo -e "${GREEN}RAG project '$name' frozen.${NC}"
+    echo -e "${DIM}  Manifest: $frozen_dir/manifest.json${NC}"
+    echo -e "${DIM}  Note: Dataset export is not yet implemented.${NC}"
+}
+
+rag_thaw() {
+    local name="${1:-}"
+    local no_activate=""
+    # Parse args
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --no-activate) no_activate=1; shift ;;
+            *) name="${name:-$1}"; shift ;;
+        esac
+    done
+
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp rag thaw <project-name> [--no-activate]${NC}"
+        return 1
+    fi
+
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo -e "${RED}No RAG projects found.${NC}"
+        return 1
+    fi
+
+    # Check project is frozen
+    local status
+    status=$(jq -r --arg n "$name" '.projects[] | select(.name == $n) | .status' "$RAG_REGISTRY" 2>/dev/null)
+    if [ "$status" != "frozen" ]; then
+        echo -e "${RED}Project '$name' is not frozen (status: ${status:-not found}).${NC}"
+        return 1
+    fi
+
+    local new_status="active"
+    [ -n "$no_activate" ] && new_status="suspended"
+
+    # Update status
+    local tmp="$RAG_REGISTRY.tmp"
+    jq --arg n "$name" --arg s "$new_status" \
+        '(.projects[] | select(.name == $n)).status = $s' \
+        "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+
+    # Write rag-active if activating
+    if [ -z "$no_activate" ]; then
+        local dataset_id
+        dataset_id=$(jq -r --arg n "$name" '.projects[] | select(.name == $n) | .dataset_id' "$RAG_REGISTRY" 2>/dev/null)
+        mkdir -p "$VAMP_DIR"
+        echo "{\"name\":\"$name\",\"dataset_id\":\"$dataset_id\"}" > "$VAMP_DIR/rag-active"
+    fi
+
+    echo -e "${GREEN}RAG project '$name' thawed (status: $new_status).${NC}"
+    echo -e "${DIM}  Note: Dataset import is not yet implemented.${NC}"
+}
+
+rag_close() {
+    local rag_active="$VAMP_DIR/rag-active"
+    if [ ! -f "$rag_active" ]; then
+        echo -e "${RED}No active RAG project in this session.${NC}"
+        return 1
+    fi
+
+    local name
+    name=$(jq -r '.name' "$rag_active" 2>/dev/null)
+    if [ -z "$name" ] || [ "$name" = "null" ]; then
+        echo -e "${RED}Could not read active project name.${NC}"
+        return 1
+    fi
+
+    echo -e "${CYAN}Closing RAG project '$name'...${NC}"
+
+    # Generate bibliography if MCP venv is available
+    if [ -f "$MCP_VENV/bin/python" ]; then
+        echo -e "${DIM}  Generating bibliography...${NC}"
+        local api_key
+        api_key=$(rag_get_api_key)
+        local dataset_id
+        dataset_id=$(jq -r '.dataset_id' "$rag_active" 2>/dev/null)
+        if [ -n "$api_key" ] && [ -n "$dataset_id" ] && [ "$dataset_id" != "null" ]; then
+            "$MCP_VENV/bin/python" -c "
+from vamp_rag_mcp.bibliography import generate_bibliography
+generate_bibliography('$RAGFLOW_URL', '$api_key', '$dataset_id', 'docs/')
+" 2>/dev/null && {
+                echo -e "${GREEN}  Bibliography written to docs/research-bibliography.md${NC}"
+            } || {
+                echo -e "${YELLOW}  Bibliography generation failed (non-critical).${NC}"
+            }
+        fi
+    else
+        echo -e "${DIM}  MCP venv not found, skipping bibliography generation.${NC}"
+    fi
+
+    # Update status to archived
+    if [ -f "$RAG_REGISTRY" ]; then
+        local tmp="$RAG_REGISTRY.tmp"
+        jq --arg n "$name" \
+            '(.projects[] | select(.name == $n)).status = "archived"' \
+            "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+    fi
+
+    rm -f "$rag_active"
+    echo -e "${GREEN}RAG project '$name' closed (archived).${NC}"
+}
+
+rag_delete() {
+    local name="${1:-}"
+    if [ -z "$name" ]; then
+        echo -e "${RED}Usage: vamp rag delete <project-name>${NC}"
+        return 1
+    fi
+
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo -e "${RED}No RAG projects found.${NC}"
+        return 1
+    fi
+
+    # Look up project
+    local dataset_id
+    dataset_id=$(jq -r --arg n "$name" '.projects[] | select(.name == $n) | .dataset_id' "$RAG_REGISTRY" 2>/dev/null)
+    if [ -z "$dataset_id" ] || [ "$dataset_id" = "null" ]; then
+        echo -e "${RED}Project '$name' not found in registry.${NC}"
+        return 1
+    fi
+
+    # Delete dataset from RAGFlow
+    local api_key
+    api_key=$(rag_get_api_key)
+    if [ -n "$api_key" ]; then
+        curl -sf -X DELETE "$RAGFLOW_URL/api/v1/datasets/$dataset_id" \
+            -H "Authorization: Bearer $api_key" >/dev/null 2>&1 || {
+            echo -e "${YELLOW}Warning: Could not delete dataset from RAGFlow (may already be gone).${NC}"
+        }
+    fi
+
+    # Remove from projects.json
+    local tmp="$RAG_REGISTRY.tmp"
+    jq --arg n "$name" '.projects |= map(select(.name != $n))' \
+        "$RAG_REGISTRY" > "$tmp" && mv "$tmp" "$RAG_REGISTRY"
+
+    # Clean up frozen data if any
+    rm -rf "$RAG_CONFIG_DIR/frozen/$name"
+
+    # Remove rag-active if this was the active project
+    if [ -f "$VAMP_DIR/rag-active" ]; then
+        local active_name
+        active_name=$(jq -r '.name' "$VAMP_DIR/rag-active" 2>/dev/null)
+        if [ "$active_name" = "$name" ]; then
+            rm -f "$VAMP_DIR/rag-active"
+        fi
+    fi
+
+    echo -e "${GREEN}RAG project '$name' deleted.${NC}"
+}
+
+rag_up() {
+    if [ ! -f "$RAG_COMPOSE_FILE" ]; then
+        echo -e "${RED}RAGFlow not set up. Run: vamp rag setup${NC}"
+        return 1
+    fi
+    echo -e "${DIM}Starting RAGFlow containers...${NC}"
+    docker compose --profile cpu -f "$RAG_COMPOSE_FILE" up -d
+    echo -e "${GREEN}RAGFlow started.${NC}"
+}
+
+rag_down() {
+    if [ ! -f "$RAG_COMPOSE_FILE" ]; then
+        echo -e "${RED}RAGFlow not set up.${NC}"
+        return 1
+    fi
+    echo -e "${DIM}Stopping RAGFlow containers...${NC}"
+    docker compose --profile cpu -f "$RAG_COMPOSE_FILE" down
+    echo -e "${GREEN}RAGFlow stopped.${NC}"
+}
+
+rag_nuke() {
+    if [[ "${1:-}" != "--confirm" ]]; then
+        echo -e "${YELLOW}This will delete ALL RAGFlow data including containers and volumes.${NC}"
+        echo -e "${YELLOW}Run: vamp rag nuke --confirm${NC}"
+        return 1
+    fi
+    if [ ! -f "$RAG_COMPOSE_FILE" ]; then
+        echo -e "${RED}RAGFlow not set up.${NC}"
+        return 1
+    fi
+    docker compose --profile cpu -f "$RAG_COMPOSE_FILE" down -v
+    echo -e "${GREEN}All RAGFlow data deleted.${NC}"
+}
+
+rag_list() {
+    if [ ! -f "$RAG_REGISTRY" ]; then
+        echo -e "${DIM}No RAG projects. Run: vamp rag init <name>${NC}"
+        return 0
+    fi
+    local count
+    count=$(jq '.projects | length' "$RAG_REGISTRY" 2>/dev/null)
+    if [ "${count:-0}" -eq 0 ]; then
+        echo -e "${DIM}No RAG projects. Run: vamp rag init <name>${NC}"
+        return 0
+    fi
+    jq -r '.projects[] | "\(.status | if . == "active" then "●" elif . == "suspended" then "◆" elif . == "frozen" then "❄" else "▪" end)  \(.name)\t\(.doc_count // 0) docs\t\(.size_mb // 0)M"' "$RAG_REGISTRY" | column -t
+}
+
+rag_status() {
+    local rag_active="$VAMP_DIR/rag-active"
+    if [ -f "$rag_active" ]; then
+        local name
+        name=$(jq -r '.name' "$rag_active" 2>/dev/null)
+        echo -e "${GREEN}Active project:${NC} $name"
+        if [ -f "$RAG_REGISTRY" ]; then
+            jq -r --arg n "$name" '.projects[] | select(.name == $n) | "  Status: \(.status)\n  Docs: \(.doc_count // 0)\n  Size: \(.size_mb // 0)M"' "$RAG_REGISTRY" 2>/dev/null
+        fi
+    else
+        echo "No active RAG project in this session."
+    fi
+    # Health check
+    local api_key
+    api_key=$(rag_get_api_key)
+    if [ -n "$api_key" ] && curl -sf "$RAGFLOW_URL/api/v1/datasets" -H "Authorization: Bearer $api_key" >/dev/null 2>&1; then
+        echo -e "RAGFlow: ${GREEN}healthy${NC}"
+    else
+        echo -e "RAGFlow: ${RED}offline${NC} (run: vamp rag up)"
+    fi
+}
+
+show_rag_help() {
+    cat << EOF
+${YELLOW}USAGE:${NC}
+    vamp rag setup             Set up RAGFlow (Docker, venv, config)
+    vamp rag init <name>       Initialize a RAG project with dataset
+    vamp rag resume <name>     Resume a suspended/frozen project
+    vamp rag suspend           Suspend the active project
+    vamp rag freeze <name>     Freeze project (snapshot metadata)
+    vamp rag thaw <name>       Thaw a frozen project
+    vamp rag close             Archive active project, generate bibliography
+    vamp rag delete <name>     Delete project and dataset
+    vamp rag list              List all RAG projects
+    vamp rag status            Show active project and RAGFlow health
+    vamp rag up                Start RAGFlow containers
+    vamp rag down              Stop RAGFlow containers
+    vamp rag nuke --confirm    Delete ALL RAGFlow data and volumes
+    vamp rag help              Show this help
+
+${YELLOW}LIFECYCLE:${NC}
+    setup → init → [suspend/resume] → [freeze/thaw] → close → delete
+
+${YELLOW}EXAMPLES:${NC}
+    vamp rag setup             First-time RAGFlow installation
+    vamp rag init myproject    Create dataset and activate
+    vamp rag suspend           Pause current project
+    vamp rag resume myproject  Resume working on project
+    vamp rag close             Archive and generate bibliography
+
+EOF
+}
+
+handle_rag_subcommand() {
+    case "${1:-}" in
+        setup)    shift; rag_setup "$@" ;;
+        init)     shift; rag_init "$@" ;;
+        resume)   shift; rag_resume "$@" ;;
+        suspend)  rag_suspend ;;
+        freeze)   shift; rag_freeze "$@" ;;
+        thaw)     shift; rag_thaw "$@" ;;
+        close)    shift; rag_close "$@" ;;
+        delete)   shift; rag_delete "$@" ;;
+        list|ls)  rag_list ;;
+        status)   rag_status ;;
+        up)       rag_up ;;
+        down)     rag_down ;;
+        nuke)     shift; rag_nuke "$@" ;;
+        help|*)   show_rag_help ;;
+    esac
+}
+
+# Update rag.json with RAGFlow status for sidebar
+update_rag_data() {
+    local project_dir="$1"
+    local rag_file="$project_dir/$VAMP_DIR/rag.json"
+    local rag_active="$project_dir/$VAMP_DIR/rag-active"
+
+    if ! command -v jq &>/dev/null; then
+        return 0
+    fi
+
+    # Check RAGFlow health
+    local healthy="false"
+    local api_key
+    api_key=$(rag_get_api_key)
+    if [ -n "$api_key" ] && curl -sf --max-time 3 "$RAGFLOW_URL/api/v1/datasets" -H "Authorization: Bearer $api_key" >/dev/null 2>&1; then
+        healthy="true"
+    fi
+
+    # Read projects from registry
+    local projects="[]"
+    if [ -f "$RAG_REGISTRY" ]; then
+        projects=$(jq '.projects // []' "$RAG_REGISTRY" 2>/dev/null || echo "[]")
+    fi
+
+    # Check for active project
+    local active_project="null"
+    if [ -f "$rag_active" ]; then
+        local name
+        name=$(jq -r '.name' "$rag_active" 2>/dev/null)
+        local dataset_id
+        dataset_id=$(jq -r '.dataset_id' "$rag_active" 2>/dev/null)
+        if [ -n "$name" ] && [ "$name" != "null" ]; then
+            local proj
+            proj=$(jq --arg n "$name" '.projects[] | select(.name == $n)' "$RAG_REGISTRY" 2>/dev/null || echo "{}")
+            [ -z "$proj" ] && proj="{}"
+            active_project=$(jq -n \
+                --arg name "$name" \
+                --arg did "$dataset_id" \
+                --argjson proj "$proj" \
+                '{name: $name, dataset_id: $did, status: ($proj.status // "active"), doc_count: ($proj.doc_count // 0), size_mb: ($proj.size_mb // 0), documents: [], recent_queries: []}')
+        fi
+    fi
+
+    local now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    local rag_json
+    rag_json=$(jq -n \
+        --argjson schema 1 \
+        --argjson active "$active_project" \
+        --argjson projects "$projects" \
+        --argjson healthy "$healthy" \
+        --arg updated "$now" \
+        '{schema_version: $schema, active_project: $active, projects: $projects, ragflow_healthy: $healthy, updated_at: $updated}')
+
+    if [ -n "$rag_json" ] && [ "$rag_json" != "null" ]; then
+        echo "$rag_json" > "$rag_file.tmp" && mv "$rag_file.tmp" "$rag_file"
+    fi
 }
 
 
@@ -2909,6 +3612,10 @@ case "${1:-}" in
             restart) shift; agent_restart "$@" ;;
             *)      show_agent_help ;;
         esac
+        ;;
+    rag)
+        shift
+        handle_rag_subcommand "$@"
         ;;
     sidebar)
         restart_sidebar "${2:-$(pwd)}"
