@@ -1,0 +1,11 @@
+compound_id,name,molecular_weight,logp,binding_affinity_nm,solubility_mg_ml,target
+CPD001,Aspirin,180.16,1.19,4200.0,3.0,COX-1/COX-2
+CPD002,Ibuprofen,206.28,3.97,13000.0,0.1,COX-1/COX-2
+CPD003,Acetaminophen,151.16,0.46,8500.0,14.0,COX-3
+CPD004,Naproxen,230.26,3.18,2100.0,0.03,COX-1/COX-2
+CPD005,Celecoxib,381.37,3.55,40.0,0.007,COX-2
+CPD006,Metformin,129.16,-1.43,N/A,500.0,AMPK
+CPD007,Atorvastatin,558.64,6.36,8.2,0.0003,HMG-CoA reductase
+CPD008,Warfarin,308.33,2.70,3000.0,0.017,VKORC1
+CPD009,Omeprazole,345.42,2.23,N/A,0.36,H+/K+ ATPase
+CPD010,Sildenafil,474.58,2.74,3.7,0.0035,PDE5
