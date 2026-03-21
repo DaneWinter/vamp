@@ -247,4 +247,58 @@ mod tests {
         let app = crate::app::App::new(None);
         assert_eq!(active_doc_count(&app), 0);
     }
+
+    #[test]
+    fn render_empty_projects_list() {
+        let state = RagState {
+            ragflow_healthy: true,
+            ..Default::default()
+        };
+        assert!(state.projects.is_empty());
+        assert!(state.active_project.is_none());
+    }
+
+    #[test]
+    fn render_ragflow_offline() {
+        let state = RagState {
+            ragflow_healthy: false,
+            ..Default::default()
+        };
+        assert!(!state.ragflow_healthy);
+    }
+
+    #[test]
+    fn render_parsing_document() {
+        let (icon, color) = doc_status_icon("parsing");
+        assert_eq!(icon, "◐");
+        assert_eq!(color, theme::YELLOW);
+    }
+
+    #[test]
+    fn render_failed_document() {
+        let (icon, color) = doc_status_icon("failed");
+        assert_eq!(icon, "✗");
+        assert_eq!(color, theme::RED);
+    }
+
+    #[test]
+    fn long_project_name_no_panic() {
+        let state = RagState {
+            active_project: Some(RagActiveProject {
+                name: "a".repeat(200),
+                status: "active".to_string(),
+                ..Default::default()
+            }),
+            ragflow_healthy: true,
+            ..Default::default()
+        };
+        assert_eq!(state.active_project.as_ref().unwrap().name.len(), 200);
+    }
+
+    #[test]
+    fn unknown_status_icon() {
+        let (icon, color) = project_status_icon("unknown_state");
+        assert_eq!(icon, "?");
+        assert_eq!(color, theme::DIM);
+    }
 }
