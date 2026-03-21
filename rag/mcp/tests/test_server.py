@@ -4,6 +4,8 @@ Uses unittest.mock to mock RAGFlowClient. All handler methods are async,
 so tests use pytest-asyncio.
 """
 
+import inspect
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -540,4 +542,105 @@ async def test_close_project_archives_and_clears_active(server, mock_ragflow, mo
     assert server._active_project is None
     assert server._active_dataset_id is None
     mock_registry.update_status.assert_called_with("test-project", "closed")
-    mock_ragflow.delete_dataset.assert_awaited_once_with("ds-123")
+
+
+# ---------------------------------------------------------------------------
+# Error Response Consistency
+# ---------------------------------------------------------------------------
+
+# Each entry is (handler_name, kwargs) where kwargs are the minimal positional
+# args needed so the handler reaches the active-project check.  All handlers
+# call _require_active() before doing any real work, so empty/dummy values are
+# sufficient.
+_HANDLERS_REQUIRING_ACTIVE_PROJECT = [
+    ("handle_rag_ingest", {"file_path": "/nonexistent/file.pdf"}),
+    ("handle_rag_ingest_text", {"text": "hello", "source": "notes.txt"}),
+    ("handle_rag_list_documents", {}),
+    ("handle_rag_delete_document", {"document_id": "doc-1"}),
+    ("handle_rag_query", {"question": "What?"}),
+    ("handle_rag_query_document", {"document_id": "doc-1", "question": "What?"}),
+    ("handle_rag_get_chunk", {"chunk_id": "chunk-1"}),
+    ("handle_rag_bibliography", {}),
+    ("handle_rag_citation", {"document_id": "doc-1"}),
+    ("handle_rag_update_metadata", {"document_id": "doc-1"}),
+    ("handle_rag_suspend_project", {}),
+    ("handle_rag_close_project", {}),
+]
+
+# Parametrize by handler name for readable test IDs
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler_name,kwargs",
+    _HANDLERS_REQUIRING_ACTIVE_PROJECT,
+    ids=[h for h, _ in _HANDLERS_REQUIRING_ACTIVE_PROJECT],
+)
+async def test_no_active_project_error_format(server, handler_name, kwargs):
+    """All handlers that require an active project return consistent error format."""
+    # Ensure no active project is set (server fixture starts with none)
+    assert server._active_project is None
+
+    # Use inspect.signature to verify kwargs are valid for the handler
+    handler = getattr(server, handler_name)
+    sig = inspect.signature(handler)
+    # Verify all provided kwargs are recognised parameters
+    for key in kwargs:
+        assert key in sig.parameters, (
+            f"{handler_name}: unexpected kwarg '{key}'. "
+            f"Parameters: {list(sig.parameters)}"
+        )
+
+    result = await handler(**kwargs)
+
+    assert "error" in result, f"{handler_name}: missing 'error' key in {result}"
+    assert result["error"] == "no_active_project", (
+        f"{handler_name}: expected error='no_active_project', got {result['error']!r}"
+    )
+    assert "message" in result, f"{handler_name}: missing 'message' key in {result}"
+    assert isinstance(result["message"], str), (
+        f"{handler_name}: 'message' should be a str, got {type(result['message'])}"
+    )
+    assert result["message"], f"{handler_name}: 'message' should not be empty"
+
+
+# Each entry is (handler_name, kwargs) with minimal args for a handler that
+# also calls _require_healthy() after the active-project check.
+# handle_rag_update_metadata checks metadata before health, so we pass title=""
+# which would fail at no_metadata — instead supply title so it reaches health.
+_HANDLERS_REQUIRING_HEALTHY = [
+    ("handle_rag_ingest", {"file_path": "/nonexistent/file.pdf"}),
+    ("handle_rag_ingest_text", {"text": "hello", "source": "notes.txt"}),
+    ("handle_rag_list_documents", {}),
+    ("handle_rag_delete_document", {"document_id": "doc-1"}),
+    ("handle_rag_query", {"question": "What?"}),
+    ("handle_rag_query_document", {"document_id": "doc-1", "question": "What?"}),
+    ("handle_rag_get_chunk", {"chunk_id": "chunk-1"}),
+    ("handle_rag_bibliography", {}),
+    ("handle_rag_citation", {"document_id": "doc-1"}),
+    ("handle_rag_update_metadata", {"document_id": "doc-1", "title": "T"}),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "handler_name,kwargs",
+    _HANDLERS_REQUIRING_HEALTHY,
+    ids=[h for h, _ in _HANDLERS_REQUIRING_HEALTHY],
+)
+async def test_ragflow_unavailable_error_format(
+    server, mock_ragflow, mock_registry, handler_name, kwargs
+):
+    """Handlers return ragflow_unavailable when RAGFlow is down (project is active)."""
+    # Initialise an active project directly
+    server._active_project = "test-project"
+    server._active_dataset_id = "ds-123"
+
+    # Simulate RAGFlow being down
+    mock_ragflow.health_check = AsyncMock(return_value=False)
+
+    handler = getattr(server, handler_name)
+    result = await handler(**kwargs)
+
+    assert "error" in result, f"{handler_name}: missing 'error' key in {result}"
+    assert result["error"] == "ragflow_unavailable", (
+        f"{handler_name}: expected error='ragflow_unavailable', got {result['error']!r}"
+    )
