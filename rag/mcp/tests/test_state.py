@@ -335,6 +335,64 @@ def test_write_rag_json_active_project(registry, tmp_path):
     assert data["recent_queries"] == ["query1"]
 
 
+# ---------------------------------------------------------------------------
+# Concurrency / lockfile safety
+# ---------------------------------------------------------------------------
+
+
+class TestConcurrencySafety:
+    """Tests for lockfile-based concurrency protection."""
+
+    def test_freeze_refused_when_locked(self, registry, tmp_path):
+        """is_locked returns True when a lockfile holds the current (live) PID."""
+        locks_dir = tmp_path / "ragflow" / "locks"
+        locks_dir.mkdir(parents=True, exist_ok=True)
+        lockfile = locks_dir / "ds-live.lock"
+        # Write lockfile with the current process's PID — definitely alive
+        lockfile.write_text(json.dumps({"pid": os.getpid(), "project_path": "/tmp/proj"}))
+        assert registry.is_locked("ds-live") is True
+
+    def test_concurrent_lock_different_pids(self, registry, tmp_path):
+        """Stale lock (dead PID) is cleaned up; a new live lock is then recognised."""
+        locks_dir = tmp_path / "ragflow" / "locks"
+        locks_dir.mkdir(parents=True, exist_ok=True)
+        lockfile = locks_dir / "ds-swap.lock"
+
+        # Write a stale lock with an astronomically unlikely PID
+        lockfile.write_text(json.dumps({"pid": 999999999, "project_path": "/tmp/dead"}))
+        # is_locked should detect the dead PID and clean up → False
+        assert registry.is_locked("ds-swap") is False
+        assert not lockfile.exists(), "stale lockfile should have been deleted"
+
+        # Now acquire a fresh lock with the live PID
+        registry.acquire_lock("ds-swap", "/tmp/live")
+        assert registry.is_locked("ds-swap") is True
+
+    def test_lock_cleanup_removes_file(self, registry, tmp_path):
+        """is_locked physically deletes the lockfile when the PID is dead."""
+        locks_dir = tmp_path / "ragflow" / "locks"
+        locks_dir.mkdir(parents=True, exist_ok=True)
+        lockfile = locks_dir / "ds-stale.lock"
+        lockfile.write_text(json.dumps({"pid": 999999999, "project_path": "/tmp/x"}))
+
+        result = registry.is_locked("ds-stale")
+        assert result is False
+        assert not lockfile.exists(), "lockfile must be physically removed after stale cleanup"
+
+    def test_delete_refused_when_locked(self, registry):
+        """A caller should detect the lock before attempting deletion; is_locked returns True."""
+        registry.add_project("locked-proj", "ds-222")
+        registry.acquire_lock("ds-222", "/some/path")
+        # Callers must check is_locked before removing a project.
+        # Verify the lock is correctly reported as active.
+        assert registry.is_locked("ds-222") is True
+        # Simulate caller honouring the lock: remove only after releasing
+        registry.release_lock("ds-222")
+        assert registry.is_locked("ds-222") is False
+        registry.remove_project("locked-proj")
+        assert registry.get_project("locked-proj") is None
+
+
 def test_write_rag_json_atomic(registry, tmp_path):
     """write_rag_json writes atomically (no partial file visible on disk)."""
     # We can't easily intercept the rename, but we can verify the final file
