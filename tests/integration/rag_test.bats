@@ -179,3 +179,100 @@ EOF
     run jq -e '.updated_at' "$rag_file"
     assert_success
 }
+
+# ============================================
+# rag down without setup
+# ============================================
+
+@test "rag down without setup shows error" {
+    # No compose file exists (fresh TEST_HOME)
+    run_vamp rag down
+    assert_failure
+    assert_output --partial "RAGFlow not set up"
+}
+
+# ============================================
+# rag close without active project
+# ============================================
+
+@test "rag close without active project shows error" {
+    # No .vamp/rag-active file exists
+    run_vamp rag close
+    assert_failure
+    assert_output --partial "No active RAG project"
+}
+
+# ============================================
+# rag resume without name
+# ============================================
+
+@test "rag resume without name shows error" {
+    run_vamp rag resume
+    assert_failure
+    assert_output --partial "Usage"
+}
+
+# ============================================
+# rag init name validation
+# ============================================
+
+@test "rag init rejects path traversal name" {
+    run_vamp rag init "../bad-name"
+    assert_failure
+    assert_output --partial "Invalid project name"
+}
+
+@test "rag init rejects spaces in name" {
+    run_vamp rag init "my project"
+    assert_failure
+    assert_output --partial "Invalid project name"
+}
+
+@test "rag init rejects name over 64 characters" {
+    local long_name
+    long_name=$(python3 -c "print('a' * 65)")
+    run_vamp rag init "$long_name"
+    assert_failure
+    assert_output --partial "Invalid project name"
+}
+
+# ============================================
+# rag freeze with non-existent project
+# ============================================
+
+@test "rag freeze with non-existent project shows error" {
+    # Create a registry without the project we ask for
+    echo '{"schema_version":1,"projects":[]}' > "$TEST_HOME/.config/vamp/ragflow/projects.json"
+    run_vamp rag freeze "nonexistent-project"
+    assert_failure
+    assert_output --partial "not found"
+}
+
+# ============================================
+# rag delete with non-existent project
+# ============================================
+
+@test "rag delete with non-existent project shows error" {
+    # Create a registry without the project we ask for
+    echo '{"schema_version":1,"projects":[]}' > "$TEST_HOME/.config/vamp/ragflow/projects.json"
+    run_vamp rag delete "nonexistent-project"
+    assert_failure
+    assert_output --partial "not found"
+}
+
+# ============================================
+# rag_get_api_key reads from env file
+# ============================================
+
+@test "rag_get_api_key reads from env file" {
+    local env_file="$TEST_HOME/.config/vamp/ragflow/.env"
+    echo "RAGFLOW_API_KEY=test-api-key-12345" > "$env_file"
+    chmod 600 "$env_file"
+
+    run bash -c "
+        source '$VAMP_BIN'
+        rag_get_api_key
+    "
+    assert_success
+    assert_output --partial "test-api-key-12345"
+}
