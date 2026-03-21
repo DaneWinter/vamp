@@ -29,7 +29,7 @@ New tests filling coverage gaps in the existing 176 tests.
 
 ### Python MCP Server (`rag/mcp/tests/test_server.py`)
 
-7 untested handlers to cover:
+11 untested handlers to cover:
 
 1. `handle_rag_freeze_project` — verify status changes to "frozen" in registry
 2. `handle_rag_thaw_project` — verify activates by default; with `no_activate=True` sets "suspended"
@@ -38,6 +38,27 @@ New tests filling coverage gaps in the existing 176 tests.
 5. `handle_rag_delete_document` — verify deletion call + health check enforced
 6. `handle_rag_update_metadata` — verify fields updated via client call
 7. `handle_rag_citation` — verify formatted citation returned with bibtex_key
+8. `handle_rag_ingest_text` — verify text ingestion with source label
+9. `handle_rag_list_documents` — verify document list returned from active dataset
+10. `handle_rag_query_document` — verify scoped single-document query
+11. `handle_rag_bibliography` — verify bibliography generation orchestration (distinct from testing the bibliography module directly)
+
+### Python MCP Server — Lockfile & Concurrency (`rag/mcp/tests/test_state.py`)
+
+Additional state tests:
+
+1. `acquire_lock` then `is_locked` — verify lock held
+2. `release_lock` then `is_locked` — verify lock released
+3. Stale lock cleanup — write lockfile with dead PID, verify `is_locked` returns False and cleans up
+4. Freeze refused when locked — mock a lock held by another PID, verify freeze returns error
+5. Delete refused when locked — same pattern
+
+### Python MCP Server — Error Response Consistency (`rag/mcp/tests/test_server.py`)
+
+Verify all handlers that can fail return consistent `{"error": "...", "message": "..."}` format:
+
+1. All document/retrieval handlers return `{"error": "no_active_project"}` when no project active
+2. All RAGFlow-dependent handlers return `{"error": "ragflow_unavailable"}` when RAGFlow is down
 
 ### Sidebar Rust (`sidebar/src/tabs/rag.rs`)
 
@@ -48,23 +69,35 @@ Rendering edge cases:
 3. Render with document in "parsing" state — `◐` icon shown
 4. Render with long project/document names — verify no panic, truncation works
 
-### Bash CLI (`tests/unit/rag_test.bats`)
+### Bash CLI (`tests/integration/rag_test.bats`)
 
-Additional unit tests:
+Additional unit-level tests added to the existing integration file (these don't require RAGFlow):
 
 1. `rag_freeze` with non-existent project name — error message
 2. `rag_thaw --no-activate` flag parsing — verify flag recognized
 3. `rag_delete` with missing project — error message
 4. Name validation rejects `../bad`, spaces, special characters
-5. `rag_get_api_key` reads correctly from env file
+5. Name validation rejects names exceeding 64 characters
+6. `rag_get_api_key` reads correctly from env file
+7. `rag_down` without setup shows error
+8. `rag_close` without active project shows error
+9. `rag_resume` without project name shows error
 
 ## Tier 2: Live Integration Tests
 
 ### Skip Conditions
 
-**Python:** `@pytest.mark.skipunless(os.environ.get("RAGFLOW_LIVE") == "1", "RAGFlow not running")`
+**Python:** `@pytest.mark.skipif(os.environ.get("RAGFLOW_LIVE") != "1", reason="Set RAGFLOW_LIVE=1 to run live tests")`
 
-**Bash:** `if ! curl -sf http://localhost:9380/api/v1/datasets > /dev/null 2>&1; then skip "RAGFlow not running"; fi`
+**Bash:** RAGFlow health check in `setup()`. Note: the datasets endpoint is authenticated, so this requires a valid API key in `~/.config/vamp/ragflow/.env`:
+```bash
+setup() {
+    local api_key=$(grep '^RAGFLOW_API_KEY=' "$HOME/.config/vamp/ragflow/.env" 2>/dev/null | cut -d'=' -f2-)
+    if ! curl -sf http://localhost:9380/api/v1/datasets -H "Authorization: Bearer $api_key" > /dev/null 2>&1; then
+        skip "RAGFlow not running or API key not configured"
+    fi
+}
+```
 
 ### Python Live Tests (`rag/mcp/tests/test_live_integration.py`)
 
@@ -82,8 +115,9 @@ Sequential tests (each builds on prior state):
 10. **Query document** — query within specific document, verify scoped results
 11. **Update metadata** — set title/authors on uploaded PDF, verify change persists via `list_documents`
 12. **Get chunk** — retrieve specific chunk by ID from query results, verify content matches
-13. **Delete document** — remove one document, verify count drops to 3
-14. **Cleanup** — delete test dataset, verify `list_datasets` no longer contains it
+13. **Ingest from URL** — ingest a document via URL (e.g., a small open-access PDF), verify document ID returned
+14. **Delete document** — remove one document, verify count drops
+15. **Cleanup** — delete test dataset, verify `list_datasets` no longer contains it
 
 ### Bash Live Tests (`tests/integration/rag_live_test.bats`)
 
@@ -151,8 +185,8 @@ RAGFLOW_LIVE=1 pytest tests/test_live_integration.py -v --timeout=300
 
 ### Part E: Close & Bibliography
 - [ ] Run `vamp rag close`
-- [ ] Verify `docs/research-bibliography.bib` exists with BibTeX entries
-- [ ] Verify `docs/research-bibliography.md` exists with annotated entries, query log
+- [ ] Verify `docs/research-bibliography.bib` exists and contains `@article` or `@misc` entries: `grep -c '@' docs/research-bibliography.bib`
+- [ ] Verify `docs/research-bibliography.md` exists with annotated entries, query log, and non-zero document count
 - [ ] Verify project status is "archived" (`▪` in sidebar)
 
 ### Part F: Edge Cases
@@ -165,6 +199,22 @@ RAGFLOW_LIVE=1 pytest tests/test_live_integration.py -v --timeout=300
 - [ ] Test invalid project name: `vamp rag init "../bad-name"` — rejection
 - [ ] Test `vamp rag nuke` without `--confirm` — safety message
 - [ ] Test `vamp rag delete` on non-existent project — error message
+- [ ] Test `vamp rag init` with name exceeding 64 characters — rejection
+- [ ] Ingest a document via URL — verify it appears in sidebar
+
+### Part F2: Concurrent Session Safety
+- [ ] Open two terminal windows, both in the same vamp project directory
+- [ ] In terminal 1: `vamp rag init concurrent-test` — verify success
+- [ ] In terminal 2: `vamp rag freeze concurrent-test` — verify refusal ("Project is active in another session")
+- [ ] In terminal 1: `vamp rag suspend` — verify success
+- [ ] In terminal 2: `vamp rag freeze concurrent-test` — should now succeed
+
+### Part F3: Sidebar Keybindings
+- [ ] Navigate to RAG tab (press `5`)
+- [ ] Press `R` — verify RAG init command is sent (check activity log)
+- [ ] Press `s` — verify suspend command is sent
+- [ ] Press `r` — verify resume command is sent
+- [ ] Use `↑/↓` to navigate document/project list (if items present)
 
 ### Part G: Cleanup
 - [ ] Run `vamp rag delete test-project` (if not already archived/deleted)
@@ -185,9 +235,10 @@ RAGFLOW_LIVE=1 pytest tests/test_live_integration.py -v --timeout=300
 
 | File | Change |
 |---|---|
-| `rag/mcp/tests/test_server.py` | Add 7 tests for untested handlers |
+| `rag/mcp/tests/test_server.py` | Add 11 handler tests + 2 error consistency tests |
+| `rag/mcp/tests/test_state.py` | Add 5 lockfile/concurrency tests |
 | `sidebar/src/tabs/rag.rs` | Add 4 rendering edge case tests |
-| `tests/unit/rag_test.bats` | Add 5 CLI unit tests |
+| `tests/integration/rag_test.bats` | Add 9 CLI unit tests (no RAGFlow needed) |
 
 ## Success Criteria
 
